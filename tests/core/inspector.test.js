@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
-// core/inspector.affine, the boundary every shell calls. Its contract:
+// src/core/inspector.affine, the boundary every shell calls. Its contract:
 // every function returns JSON text carrying "abi" and "result", and never
 // throws, whatever it is given.
 import { test, expect } from "bun:test";

@@ -16,7 +16,7 @@ available to the Bun backend, and the core runs on every shell.
 
 == Decision
 
-`core/jsonv.affine` is a pure AffineScript reader for RFC 8259. It is
+`src/core/jsonv.affine` is a pure AffineScript reader for RFC 8259. It is
 stricter than a host `JSON.parse` in three ways, each from I-JSON (RFC 7493):
 it rejects duplicate member names and unpaired surrogates, and it caps
 nesting at 64 levels.

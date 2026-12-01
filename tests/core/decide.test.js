@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
-// core/decide.affine: worked cases from the draft, then a differential test
+// src/core/decide.affine: worked cases from the draft, then a differential test
 // against an independent JavaScript reading of the precedence rules.
 import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";

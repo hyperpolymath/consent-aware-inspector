@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
-// core/conformance.affine and core/headers.affine. The first case is the
+// src/core/conformance.affine and src/core/headers.affine. The first case is the
 // worked example of draft-jewell-http-430-consent-required-00 §3.
 import { test, expect } from "bun:test";
 import * as M from "../../build/core/manifest.bun.js";

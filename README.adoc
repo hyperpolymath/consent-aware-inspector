@@ -42,7 +42,7 @@ One core, three shells:
 |===
 | Part | Role
 
-| `core/` (AffineScript)
+| `src/core/` (AffineScript)
 | Parses `/.well-known/aibdp.json`, reads `430` responses and their headers,
   decides what a declared policy permits, and reports conformance findings.
   Compiled by the AffineScript compiler, built from pinned source.

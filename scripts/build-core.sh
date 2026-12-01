@@ -17,7 +17,7 @@ stdlib_dir="${AFFINESCRIPT_STDLIB:-$(cd "$(dirname "$compiler")/../../.." && pwd
 export AFFINESCRIPT_STDLIB="$stdlib_dir"
 
 mkdir -p "$root/build/core"
-cd "$root/core"
+cd "$root/src/core"
 for src in *.affine; do
   out="$root/build/core/${src%.affine}.bun.js"
   "$compiler" compile "$src" -o "$out" --bun-esm >/dev/null

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
-// core/manifest.affine: the specification repository's own manifests, then
+// src/core/manifest.affine: the specification repository's own manifests, then
 // one case per rule. Each rule's case names the finding code it expects.
 import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";

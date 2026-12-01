@@ -47,11 +47,11 @@ around silently here.
 
 * hyperpolymath/affinescript
 ** An `if` or `match` statement followed by a line that starts with `(` is
-   parsed as a call on its Unit value. `core/` binds such tuples with `let`.
+   parsed as a call on its Unit value. `src/core/` binds such tuples with `let`.
 ** That type error (`Expected a function type, got Unit`) carries no source
    location, even with `check --json`.
 ** No Char-to-String builtin, and `string_from_char_code` keeps only 8 bits.
-   `core/` goes through `show(int_to_char(n))`.
+   `src/core/` goes through `show(int_to_char(n))`.
 ** DOM and WebExtension bindings, and an in-place `array::push` (array `++`
    copies).
 * metadatastician/consent-aware-web

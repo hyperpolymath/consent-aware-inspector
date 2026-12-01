@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
-// Differential test of core/jsonv.affine against the host JSON.parse.
+// Differential test of src/core/jsonv.affine against the host JSON.parse.
 // Agreement is checked on a fixed table and on seeded random documents.
 // Where jsonv is stricter than JSON.parse by design (duplicate member names,
 // unpaired surrogates, nesting beyond 64), the table states it explicitly.

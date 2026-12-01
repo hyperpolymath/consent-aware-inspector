@@ -2,7 +2,7 @@
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 = Schema agreement experiment
 
-The question: does `core/manifest.affine` call a manifest schema-valid
+The question: does `src/core/manifest.affine` call a manifest schema-valid
 exactly when an independent JSON Schema validator does?
 
 == Method

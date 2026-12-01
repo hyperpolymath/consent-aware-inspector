@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
-// core/pathmatch.affine: the draft's examples, a differential test of the
+// src/core/pathmatch.affine: the draft's examples, a differential test of the
 // glob matcher against an independent regular-expression translation, and
 // RFC 3986 dot-segment removal against the WHATWG URL parser.
 import { test, expect } from "bun:test";

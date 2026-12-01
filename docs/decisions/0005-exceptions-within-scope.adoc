@@ -25,7 +25,7 @@ permissive than its policy (`allowed` against `conditional`).
 
 == Decision
 
-`core/decide.affine` reads exceptions only where the policy's own scope
+`src/core/decide.affine` reads exceptions only where the policy's own scope
 matches the path. Outside that scope the policy, and its exceptions, are
 silent (`OutOfScope`).
 

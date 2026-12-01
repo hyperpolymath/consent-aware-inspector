@@ -2,7 +2,7 @@
 // Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 //
 // Schema agreement experiment: is a manifest schema-valid according to
-// core/manifest.affine exactly when Ajv (JSON Schema 2020-12) says it is?
+// src/core/manifest.affine exactly when Ajv (JSON Schema 2020-12) says it is?
 // See README.adoc for how to run it and the recorded result.
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";

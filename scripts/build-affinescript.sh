@@ -3,7 +3,7 @@
 # Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
 #
 # Build the AffineScript compiler from the commit pinned in
-# core/affinescript.pin, into build/affinescript. Nothing is downloaded as a
+# src/core/affinescript.pin, into build/affinescript. Nothing is downloaded as a
 # binary: the compiler is built from source (owner ruling, 2026-11).
 #
 # Needs git, opam and an OCaml 4.14 switch. With --setup-ocaml (CI), it first
@@ -12,11 +12,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-pin="$(tr -d '[:space:]' < "$root/core/affinescript.pin")"
+pin="$(tr -d '[:space:]' < "$root/src/core/affinescript.pin")"
 dest="$root/build/affinescript"
 repo="https://github.com/hyperpolymath/affinescript"
 
-[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "core/affinescript.pin must hold a full commit id" >&2; exit 1; }
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "src/core/affinescript.pin must hold a full commit id" >&2; exit 1; }
 
 if [ -x "$dest/_build/default/bin/main.exe" ] && [ "$(git -C "$dest" rev-parse HEAD 2>/dev/null)" = "$pin" ]; then
   echo "affinescript $pin already built"
