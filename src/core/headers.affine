@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// headers: the HTTP header fields a 430 response is judged by.
+//
+//   Link           RFC 8288; the target with rel "usage-preferences"
+//   Content-Usage  AIPREF attach: a Structured Field Dictionary (RFC 9651)
+//                  of usage category to "y" or "n"
+//   Cache-Control  RFC 9111 directives
+//
+// Field names are matched case-insensitively. Values that repeat a field
+// are joined with "," before parsing, as RFC 9110 §5.3 allows for list-based
+// fields.
+
+use prelude::{ Option, Some, None };
+
+fn code_at(s: String, i: Int) -> Int {
+  string_char_code_at(s, i)
+}
+
+fn lower(s: String) -> String {
+  to_lowercase(s)
+}
+
+/// Every value of the field `name`, joined with ", ".
+pub fn field(headers: [(String, String)], name: String) -> Option<String> {
+  let want = lower(name);
+  let mut out = None;
+  for h in headers {
+    let (k, v) = h;
+    if lower(trim(k)) == want {
+      out = match out {
+        None => Some(v),
+        Some(prev) => Some(prev ++ ", " ++ v)
+      };
+    }
+  }
+  out
+}
+
+/// Split `s` on `sep` (a character code) outside double quotes and angle
+/// brackets, trimming each part and dropping empty ones.
+fn split_top(s: String, sep: Int) -> [String] {
+  let mut parts = [];
+  let mut start = 0;
+  let mut i = 0;
+  let mut in_quote = false;
+  let mut in_angle = false;
+  while i <= len(s) {
+    let c = if i < len(s) { code_at(s, i) } else { -1 };
+    if in_quote {
+      if c == 92 { i = i + 1; }
+      else if c == 34 { in_quote = false; }
+    } else if in_angle {
+      if c == 62 { in_angle = false; }
+    } else if c == 34 {
+      in_quote = true;
+    } else if c == 60 {
+      in_angle = true;
+    } else if c == sep || c == -1 {
+      let part = trim(string_sub(s, start, i - start));
+      if part != "" { parts = parts ++ [part]; }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  parts
+}
+
+/// The value of a quoted-string, with its backslash escapes removed.
+fn unquote(v: String) -> String {
+  if len(v) >= 2 && code_at(v, 0) == 34 && code_at(v, len(v) - 1) == 34 {
+    let mut out = "";
+    let mut i = 1;
+    while i < len(v) - 1 {
+      if code_at(v, i) == 92 && i + 1 < len(v) - 1 { i = i + 1; }
+      out = out ++ string_sub(v, i, 1);
+      i = i + 1;
+    }
+    out
+  } else {
+    v
+  }
+}
+
+/// name=value or a bare name, the name lower-cased.
+fn param(p: String) -> (String, String) {
+  let eq = string_find(p, "=");
+  if eq < 0 { (lower(trim(p)), "") }
+  else { (lower(trim(string_sub(p, 0, eq))), unquote(trim(string_sub(p, eq + 1, len(p) - eq - 1)))) }
+}
+
+fn has_token(list: String, want: String) -> Bool {
+  let mut hit = false;
+  for t in split_top(list, 32) {
+    if lower(t) == want { hit = true; }
+  }
+  hit
+}
+
+/// The targets of every link whose rel includes `rel` (case-insensitive).
+/// A link-value whose target is not in angle brackets is skipped.
+pub fn link_targets(value: String, rel: String) -> [String] {
+  let want = lower(rel);
+  let mut out = [];
+  for lv in split_top(value, 44) {
+    let parts = split_top(lv, 59);
+    if len(parts) > 0 {
+      let target = parts[0];
+      if len(target) >= 2 && code_at(target, 0) == 60 && code_at(target, len(target) - 1) == 62 {
+        let mut matched = false;
+        let mut k = 1;
+        while k < len(parts) {
+          let (name, v) = param(parts[k]);
+          // RFC 8288 §3: only the first rel parameter counts.
+          if name == "rel" && !matched {
+            matched = true;
+            if has_token(v, want) { out = out ++ [string_sub(target, 1, len(target) - 2)]; }
+          }
+          k = k + 1;
+        }
+      }
+    }
+  }
+  out
+}
+
+fn is_key_start(c: Int) -> Bool {
+  (c >= 97 && c <= 122) || c == 42
+}
+
+fn is_key_char(c: Int) -> Bool {
+  (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c == 46 || c == 42
+}
+
+/// An sf-dictionary key (RFC 9651 §3.2): lcalpha or "*", then lcalpha,
+/// DIGIT, "_", "-", "." or "*".
+pub fn is_sf_key(k: String) -> Bool {
+  let mut ok = len(k) > 0 && is_key_start(code_at(k, 0));
+  let mut i = 1;
+  while i < len(k) {
+    if !is_key_char(code_at(k, i)) { ok = false; }
+    i = i + 1;
+  }
+  ok
+}
+
+/// Content-Usage members: (category, "y" | "n"). Members with another value,
+/// a bare key, or an invalid key are reported in the second list instead.
+pub fn content_usage(value: String) -> ([(String, String)], [String]) {
+  let mut prefs = [];
+  let mut bad = [];
+  for m in split_top(value, 44) {
+    let segs = split_top(m, 59);
+    let item = if len(segs) == 0 { "" } else { segs[0] };
+    let eq = string_find(item, "=");
+    let key = if eq < 0 { trim(item) } else { trim(string_sub(item, 0, eq)) };
+    let v = if eq < 0 { "" } else { trim(string_sub(item, eq + 1, len(item) - eq - 1)) };
+    if !is_sf_key(key) || (v != "y" && v != "n") {
+      bad = bad ++ [m];
+    } else {
+      // RFC 9651 §4.2.2: a later member with the same key replaces the earlier.
+      let mut kept = [];
+      for p in prefs {
+        let (pk, _) = p;
+        if pk != key { kept = kept ++ [p]; }
+      }
+      prefs = kept ++ [(key, v)];
+    }
+  }
+  (prefs, bad)
+}
+
+/// Cache-Control directives: (name, argument), names lower-cased.
+pub fn cache_directives(value: String) -> [(String, String)] {
+  let mut out = [];
+  for d in split_top(value, 44) {
+    out = out ++ [param(d)];
+  }
+  out
+}
+
+pub fn has_directive(ds: [(String, String)], name: String) -> Bool {
+  let mut hit = false;
+  for d in ds {
+    let (k, _) = d;
+    if k == name { hit = true; }
+  }
+  hit
+}

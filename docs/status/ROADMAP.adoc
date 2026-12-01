@@ -4,7 +4,9 @@
 
 == Current Status
 
-Pre-alpha. M0 (mint) is in review. Each milestone below is one pull request,
+Pre-alpha. M0 (mint) and M1 part 1 (the core's reading, deciding and
+checking modules) are in review. Probe plans and report generation are M1
+part 2. Each milestone below is one pull request,
 and a box is ticked only when its tests pass on `main`.
 
 The project stays pre-alpha until the upstream compiler work it relies on is
@@ -40,6 +42,22 @@ complete. That work lives in hyperpolymath/affinescript, not here.
 
 == Upstream (outside this repository)
 
-* hyperpolymath/affinescript: compiler fixes found while building the core,
-  DOM and WebExtension bindings, an in-place `array::push`.
-* metadatastician/consent-aware-web: the specifications this inspector checks.
+Found while building M1. Each is fixed or reported at its source, not worked
+around silently here.
+
+* hyperpolymath/affinescript
+** An `if` or `match` statement followed by a line that starts with `(` is
+   parsed as a call on its Unit value. `src/core/` binds such tuples with `let`.
+** That type error (`Expected a function type, got Unit`) carries no source
+   location, even with `check --json`.
+** No Char-to-String builtin, and `string_from_char_code` keeps only 8 bits.
+   `src/core/` goes through `show(int_to_char(n))`.
+** DOM and WebExtension bindings, and an in-place `array::push` (array `++`
+   copies).
+* metadatastician/consent-aware-web
+** The example manifest (`examples/reference-implementations/*/example-aibdp.json`)
+   has a `training` exception that widens its policy, which the draft's
+   "Precedence" section forbids, and that lies outside the policy's scope.
+** The draft does not say whether an exception reaches paths outside its
+   policy's scope (ADR 0005).
+** Schema v0.2 still defines `signature`, which draft-00 removed.

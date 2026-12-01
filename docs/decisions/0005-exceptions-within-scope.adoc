@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= ADR 0005: An exception applies only inside its policy's scope
+
+Date: 2026-12-01
+
+== Status
+
+Proposed. This is an interpretation of draft-jewell-aibdp-00. It stands until
+the specification says otherwise, and it has been raised with the owner as a
+question for metadatastician/consent-aware-web.
+
+== Context
+
+draft-jewell-aibdp-00 ("Precedence") says that a matching `exceptions` entry
+"takes precedence over the enclosing policy", and that "an exception may only
+narrow". It does not say whether an exception reaches a path that lies
+outside the scope of the policy enclosing it.
+
+The question is real. The specification's own example manifest
+(`examples/reference-implementations/*/example-aibdp.json`) scopes `training`
+to `/article`, `/protected` and `/docs/**`, and adds an exception for
+`/public`. That exception is outside the scope, and it is also more
+permissive than its policy (`allowed` against `conditional`).
+
+== Decision
+
+`src/core/decide.affine` reads exceptions only where the policy's own scope
+matches the path. Outside that scope the policy, and its exceptions, are
+silent (`OutOfScope`).
+
+== Consequences
+
+* An exception can never declare a permission on a path that no policy
+  covers. This matches the draft's aim that "the plain reading of a manifest
+  and its machine evaluation agree".
+* An exception written for a literal path outside its scope has no effect,
+  and the manifest reader reports it (`draft.scope.exception-outside`). An
+  exception pattern with wildcards is not judged, since that needs set
+  inclusion between patterns.
+* If the specification decides the other way, `decide` changes in one place
+  (`decide`, before `in_scope`) and the tests in `tests/core/decide.test.js`
+  say which cases move.

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= Core test fixtures
+
+Manifests copied from
+https://github.com/metadatastician/consent-aware-web[metadatastician/consent-aware-web]
+at commit `30a2ab4`, re-serialised with JCS (RFC 8785) as the estate JSON
+policy requires. Their content is unchanged.
+
+[cols="1,2"]
+|===
+| Fixture | Source
+
+| `caw-dogfood.json` | `.well-known/aibdp.json`, the specification repository's own manifest
+| `caw-example.json` | `examples/reference-implementations/bun/example-aibdp.json` (the Deno copy is identical)
+|===
