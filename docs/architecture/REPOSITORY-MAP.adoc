@@ -153,6 +153,10 @@ predecessors did.
 | yes
 | repo-local session binding (template-mandated)
 
+| `core/`
+| yes
+| -
+
 | `docs/`
 | yes
 | human documentation
