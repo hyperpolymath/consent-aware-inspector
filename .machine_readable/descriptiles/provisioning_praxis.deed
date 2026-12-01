@@ -10,13 +10,13 @@
 ;; Canon: metadatastician/standards 3-practice/provisioning/PROVISIONING-STANDARD.adoc
 (praxis-deed
   :schema-version "1.0.0"
-  :canonical-name "rsr-template-repo-provisioning"
-  :repo         "hyperpolymath/rsr-template-repo"
+  :canonical-name "consent-aware-inspector-provisioning"
+  :repo         "hyperpolymath/consent-aware-inspector"
   :archetype    "library"            ; app | library | tool | theory | docs
-  :languages    "idris2 zig"           ; detected; informational
+  :languages    "affinescript idris2 zig"  ; detected; informational
   ;; Contract-verb overrides ("" = per-language default, which `just langs` shows)
-  :build        ""
-  :test         ""
+  :build        "scripts/build-affinescript.sh && scripts/build-core.sh"
+  :test         "scripts/build-core.sh && bun test tests/core"
   :bench        ""
   :lint         ""
   :fmt          ""

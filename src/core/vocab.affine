@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// vocab: the AIBDP vocabulary (draft-jewell-aibdp-00, schema v0.2).
+//
+// Statuses are ordered by how much they permit. The order is what the
+// draft's precedence rule needs: "An exceptions entry MUST NOT grant a usage
+// that the enclosing policy refuses. An exception may only narrow."
+//
+//   refused < conditional < allowed = encouraged
+//
+// "allowed" and "encouraged" permit the same usage; "encouraged" only adds
+// a signal of welcome, so neither narrows the other.
+
+use prelude::{ Option, Some, None };
+
+pub type Status =
+    Allowed
+  | Refused
+  | Conditional
+  | Encouraged
+
+/// The policy keys schema v0.2 names. Any other key is admitted by the
+/// schema (additionalProperties) and is reported as an extension category.
+pub fn known_categories() -> [String] {
+  ["training", "indexing", "summarization", "question_answering",
+   "generation", "fine_tuning", "embedding", "commercial_training"]
+}
+
+pub fn is_known_category(k: String) -> Bool {
+  let mut found = false;
+  for c in known_categories() {
+    if c == k { found = true; }
+  }
+  found
+}
+
+pub fn status_of_string(s: String) -> Option<Status> {
+  if s == "allowed" { Some(Allowed) }
+  else if s == "refused" { Some(Refused) }
+  else if s == "conditional" { Some(Conditional) }
+  else if s == "encouraged" { Some(Encouraged) }
+  else { None }
+}
+
+pub fn status_name(s: Status) -> String {
+  match s {
+    Allowed => "allowed",
+    Refused => "refused",
+    Conditional => "conditional",
+    Encouraged => "encouraged"
+  }
+}
+
+/// How much a status permits: 0 refused, 1 conditional, 2 allowed or encouraged.
+pub fn rank(s: Status) -> Int {
+  match s {
+    Refused => 0,
+    Conditional => 1,
+    Allowed => 2,
+    Encouraged => 2
+  }
+}
+
+/// True when `inner` permits no more than `outer`.
+pub fn narrows(inner: Status, outer: Status) -> Bool {
+  rank(inner) <= rank(outer)
+}
+
+/// The AIPREF category a policy key maps to (draft §2.2): only training and
+/// indexing have counterparts. Every other key maps to no AIPREF category.
+pub fn aipref_category(k: String) -> Option<String> {
+  if k == "training" { Some("train-ai") }
+  else if k == "indexing" { Some("search") }
+  else { None }
+}
+
+/// The policy key an AIPREF category maps to, the reverse of aipref_category.
+pub fn category_of_aipref(a: String) -> Option<String> {
+  if a == "train-ai" { Some("training") }
+  else if a == "search" { Some("indexing") }
+  else { None }
+}
+
+/// The AIPREF preference a status maps to (draft §2.2). A conditional status
+/// maps to "n" unless its conditions are satisfied.
+pub fn aipref_value(s: Status, conditions_met: Bool) -> String {
+  match s {
+    Allowed => "y",
+    Encouraged => "y",
+    Refused => "n",
+    Conditional => if conditions_met { "y" } else { "n" }
+  }
+}
+
+/// The enforcement mechanisms schema v0.2 names.
+pub fn is_known_mechanism(m: String) -> Bool {
+  m == "http_430" || m == "legal" || m == "reputational" || m == "technical" || m == "none"
+}

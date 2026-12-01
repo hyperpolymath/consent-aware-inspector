@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// pathmatch: request-path normalisation and AIBDP path patterns
+// (draft-jewell-aibdp-00, "Path Scoping").
+//
+//   *   zero or more characters within one segment; never matches "/"
+//   **  zero or more characters, "/" included
+//
+// A pattern matches only the entire path, case-sensitively. The matcher is a
+// dynamic programme over (pattern token, path position), so its cost is
+// O(tokens x path length) whatever the pattern: a manifest cannot make the
+// inspector backtrack exponentially. Each table row is a String of "0"/"1",
+// because appending to a String is cheap on every backend and appending to
+// an array copies it.
+
+use prelude::{ Option, Some, None };
+
+const STAR: Int = -1;
+const DSTAR: Int = -2;
+
+fn code_at(s: String, i: Int) -> Int {
+  string_char_code_at(s, i)
+}
+
+fn bit(row: String, j: Int) -> Bool {
+  code_at(row, j) == 49
+}
+
+fn bit_char(b: Bool) -> String {
+  if b { "1" } else { "0" }
+}
+
+/// Pattern tokens: a character code, STAR or DSTAR.
+fn tokens(pattern: String) -> [Int] {
+  let mut out = [];
+  let mut i = 0;
+  while i < len(pattern) {
+    let c = code_at(pattern, i);
+    if c == 42 && code_at(pattern, i + 1) == 42 {
+      out = out ++ [DSTAR];
+      i = i + 2;
+    } else if c == 42 {
+      out = out ++ [STAR];
+      i = i + 1;
+    } else {
+      out = out ++ [c];
+      i = i + 1;
+    }
+  }
+  out
+}
+
+/// True when `pattern` matches all of `path`.
+pub fn glob_match(pattern: String, path: String) -> Bool {
+  let n = len(path);
+  // Row for the empty pattern: matches only the empty path.
+  let mut prev = "1";
+  let mut j = 1;
+  while j <= n { prev = prev ++ "0"; j = j + 1; }
+  for t in tokens(pattern) {
+    let mut cur = "";
+    let mut k = 0;
+    while k <= n {
+      let v = if t == DSTAR {
+        bit(prev, k) || (k > 0 && bit(cur, k - 1))
+      } else if t == STAR {
+        bit(prev, k) || (k > 0 && bit(cur, k - 1) && code_at(path, k - 1) != 47)
+      } else {
+        k > 0 && bit(prev, k - 1) && code_at(path, k - 1) == t
+      };
+      cur = cur ++ bit_char(v);
+      k = k + 1;
+    }
+    prev = cur;
+  }
+  bit(prev, n)
+}
+
+/// Length of the literal prefix of a pattern: the characters before its
+/// first wildcard. The draft breaks ties between matching exceptions by it.
+pub fn literal_prefix_len(pattern: String) -> Int {
+  let mut i = 0;
+  while i < len(pattern) && code_at(pattern, i) != 42 { i = i + 1; }
+  i
+}
+
+fn hex_val(c: Int) -> Int {
+  if c >= 48 && c <= 57 { c - 48 }
+  else if c >= 65 && c <= 70 { c - 55 }
+  else if c >= 97 && c <= 102 { c - 87 }
+  else { -1 }
+}
+
+fn is_unreserved(c: Int) -> Bool {
+  (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+    || c == 45 || c == 46 || c == 95 || c == 126
+}
+
+fn upper_hex(n: Int) -> String {
+  string_sub("0123456789ABCDEF", n, 1)
+}
+
+fn char_of(c: Int) -> String {
+  show(int_to_char(c))
+}
+
+// RFC 3986 §6.2.2.1 and §6.2.2.2: upper-case percent-encoding hex digits and
+// decode percent-encoded unreserved characters.
+fn normalise_percent(p: String) -> String {
+  let mut out = "";
+  let mut i = 0;
+  let mut run = 0;
+  while i < len(p) {
+    if code_at(p, i) == 37 {
+      let a = hex_val(code_at(p, i + 1));
+      let b = hex_val(code_at(p, i + 2));
+      if a >= 0 && b >= 0 {
+        let v = a * 16 + b;
+        let rep = if is_unreserved(v) { char_of(v) } else { "%" ++ upper_hex(a) ++ upper_hex(b) };
+        out = out ++ string_sub(p, run, i - run) ++ rep;
+        i = i + 3;
+        run = i;
+      } else {
+        i = i + 1;
+      }
+    } else {
+      i = i + 1;
+    }
+  }
+  out ++ string_sub(p, run, i - run)
+}
+
+fn starts_at(s: String, i: Int, lit: String) -> Bool {
+  string_sub(s, i, len(lit)) == lit
+}
+
+// Drop the last segment of `out`, and the "/" before it (RFC 3986 §5.2.4 2C).
+fn drop_last_segment(out: String) -> String {
+  let mut k = len(out) - 1;
+  while k >= 0 && code_at(out, k) != 47 { k = k - 1; }
+  if k < 0 { "" } else { string_sub(out, 0, k) }
+}
+
+/// RFC 3986 §5.2.4 remove_dot_segments.
+pub fn remove_dot_segments(path: String) -> String {
+  let mut input = path;
+  let mut out = "";
+  while len(input) > 0 {
+    if starts_at(input, 0, "../") {
+      input = string_sub(input, 3, len(input) - 3);
+    } else if starts_at(input, 0, "./") {
+      input = string_sub(input, 2, len(input) - 2);
+    } else if starts_at(input, 0, "/./") {
+      input = string_sub(input, 2, len(input) - 2);
+    } else if input == "/." {
+      input = "/";
+    } else if starts_at(input, 0, "/../") {
+      input = string_sub(input, 3, len(input) - 3);
+      out = drop_last_segment(out);
+    } else if input == "/.." {
+      input = "/";
+      out = drop_last_segment(out);
+    } else if input == "." || input == ".." {
+      input = "";
+    } else {
+      // Move the first segment, with its leading "/" if any, to the output.
+      let mut k = if code_at(input, 0) == 47 { 1 } else { 0 };
+      while k < len(input) && code_at(input, k) != 47 { k = k + 1; }
+      out = out ++ string_sub(input, 0, k);
+      input = string_sub(input, k, len(input) - k);
+    }
+  }
+  out
+}
+
+/// The request path a pattern is matched against: query and fragment
+/// removed, percent-encoding normalised, dot segments removed, and an empty
+/// path read as "/" (RFC 9110 §4.2.3).
+pub fn normalise_path(raw: String) -> String {
+  let mut end = 0;
+  while end < len(raw) && code_at(raw, end) != 63 && code_at(raw, end) != 35 { end = end + 1; }
+  let p = remove_dot_segments(normalise_percent(string_sub(raw, 0, end)));
+  if p == "" { "/" } else { p }
+}

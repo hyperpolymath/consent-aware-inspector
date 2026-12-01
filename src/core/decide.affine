@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// decide: what a manifest says about one usage category on one path
+// (draft-jewell-aibdp-00, "Path Scoping" and "Precedence").
+//
+// 1. Find the policy for the category. None: the manifest is silent.
+// 2. The policy applies only where its scope matches the normalised path.
+// 3. Within the policy, a matching exception takes precedence; among several,
+//    the longest literal prefix wins, then the first in document order.
+// 4. An exception may only narrow: one that permits more than its policy is
+//    evaluated at the policy's status, and the decision says it was clamped.
+//
+// Interpretation (recorded in docs/decisions/0005-exceptions-within-scope.adoc):
+// exceptions are read only where the policy's own scope applies. The draft
+// calls an exception part of "the enclosing policy" but does not say whether
+// it reaches paths outside that policy's scope. Reading it inside the scope
+// only never grants a usage on a path the policy does not cover.
+
+use prelude::{ Option, Some, None };
+use vocab::{ Status, Allowed, Refused, Conditional, Encouraged, narrows, status_name, aipref_value };
+use pathmatch::{ glob_match, literal_prefix_len, normalise_path };
+use manifest::{ Manifest, Policy, Exception, Scope, ScopeAll, ScopePaths };
+
+pub type Decision =
+    Undeclared
+  | OutOfScope
+  | Decided(Status, [String], String, Bool)
+
+fn find_policy(m: Manifest, category: String) -> Option<Policy> {
+  let mut found = None;
+  for p in m.policies {
+    if p.category == category { found = Some(p); }
+  }
+  found
+}
+
+fn in_scope(scope: Scope, path: String) -> Bool {
+  match scope {
+    ScopeAll => true,
+    ScopePaths(pats) => {
+      let mut hit = false;
+      for pat in pats {
+        if glob_match(pat, path) { hit = true; }
+      }
+      hit
+    }
+  }
+}
+
+/// The winning exception for `path`, if any matches.
+fn best_exception(exs: [Exception], path: String) -> Option<Exception> {
+  let mut best = None;
+  let mut best_len = -1;
+  for e in exs {
+    if glob_match(e.path, path) {
+      let l = literal_prefix_len(e.path);
+      // Strictly longer only: on a tie the earlier entry stays.
+      if l > best_len {
+        best = Some(e);
+        best_len = l;
+      }
+    }
+  }
+  best
+}
+
+/// What the manifest declares for `category` on `raw_path`.
+pub fn decide(m: Manifest, category: String, raw_path: String) -> Decision {
+  let path = normalise_path(raw_path);
+  match find_policy(m, category) {
+    None => Undeclared,
+    Some(p) => {
+      if !in_scope(p.scope, path) {
+        OutOfScope
+      } else {
+        match best_exception(p.exceptions, path) {
+          None => Decided(p.status, p.conditions, "policy", false),
+          Some(e) => {
+            let via = "exception " ++ e.path;
+            if narrows(e.status, p.status) {
+              Decided(e.status, e.conditions, via, false)
+            } else {
+              Decided(p.status, p.conditions, via, true)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// The AIPREF reading of a decision (draft §2.2): "y", "n", or "" when the
+/// manifest states no preference for this category and path.
+pub fn preference(d: Decision, conditions_met: Bool) -> String {
+  match d {
+    Decided(s, _, _, _) => aipref_value(s, conditions_met),
+    _ => ""
+  }
+}
+
+/// Combine two preferences under AIPREF attach §5.1: a disallowed
+/// preference from any source disallows. "" means no preference.
+pub fn combine(a: String, b: String) -> String {
+  if a == "n" || b == "n" { "n" }
+  else if a == "y" || b == "y" { "y" }
+  else { "" }
+}
+
+pub fn decision_summary(d: Decision) -> String {
+  match d {
+    Undeclared => "undeclared",
+    OutOfScope => "out of scope",
+    Decided(s, _, via, clamped) =>
+      status_name(s) ++ " (" ++ via ++ (if clamped { ", clamped to the policy" } else { "" }) ++ ")"
+  }
+}

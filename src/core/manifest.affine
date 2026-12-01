@@ -1,0 +1,826 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// manifest: read an AIBDP manifest and report what is wrong with it.
+//
+// Sources, cited in each finding's code:
+//   schema  metadatastician/consent-aware-web schemas/aibdp-schema-v0.2.json
+//   draft   draft-jewell-aibdp-00
+//
+// A finding is an error when the manifest breaks a schema constraint or a
+// MUST, a warning for a SHOULD, and info for anything worth knowing that
+// is not a fault. Every finding carries a JSON Pointer (RFC 6901) to the
+// value it is about.
+
+use prelude::{ Option, Some, None };
+use jsonv::{ Jv, JNull, JBool, JNum, JStr, JArr, JObj, JsonResult, JsonOk, JsonErr, parse_json, member, type_name };
+use vocab::{ Status, Allowed, Refused, Conditional, Encouraged, status_of_string, status_name, narrows, is_known_category, is_known_mechanism };
+use pathmatch::{ literal_prefix_len, glob_match };
+
+pub type Severity =
+    SevError
+  | SevWarning
+  | SevInfo
+
+pub type Finding = {
+  severity: Severity,
+  code: String,
+  pointer: String,
+  message: String
+}
+
+pub type Exception = {
+  path: String,
+  status: Status,
+  conditions: [String]
+}
+
+pub type Scope =
+    ScopeAll
+  | ScopePaths([String])
+
+pub type Policy = {
+  category: String,
+  status: Status,
+  conditions: [String],
+  scope: Scope,
+  exceptions: [Exception]
+}
+
+pub type Manifest = {
+  version: String,
+  contact: String,
+  policies: [Policy],
+  expires: Option<String>,
+  canonical_uri: Option<String>,
+  mechanism: Option<String>
+}
+
+pub type Loaded =
+    Loaded(Manifest, [Finding])
+  | Rejected([Finding])
+
+pub fn finding(sev: Severity, code: String, pointer: String, message: String) -> Finding {
+  #{ severity: sev, code: code, pointer: pointer, message: message }
+}
+
+pub fn severity_name(s: Severity) -> String {
+  match s {
+    SevError => "error",
+    SevWarning => "warning",
+    SevInfo => "info"
+  }
+}
+
+fn code_at(s: String, i: Int) -> Int {
+  string_char_code_at(s, i)
+}
+
+/// RFC 6901 escaping of one reference token.
+pub fn pointer_token(k: String) -> String {
+  let mut out = "";
+  let mut i = 0;
+  let mut run = 0;
+  while i < len(k) {
+    let c = code_at(k, i);
+    if c == 126 || c == 47 {
+      out = out ++ string_sub(k, run, i - run) ++ (if c == 126 { "~0" } else { "~1" });
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  out ++ string_sub(k, run, i - run)
+}
+
+fn child(ptr: String, k: String) -> String {
+  ptr ++ "/" ++ pointer_token(k)
+}
+
+fn has_errors(fs: [Finding]) -> Bool {
+  let mut e = false;
+  for f in fs {
+    match f.severity {
+      SevError => { e = true; },
+      _ => {}
+    }
+  }
+  e
+}
+
+fn is_digits(s: String, from: Int, to: Int) -> Bool {
+  let mut ok = to > from;
+  let mut i = from;
+  while i < to {
+    let c = code_at(s, i);
+    if c < 48 || c > 57 { ok = false; }
+    i = i + 1;
+  }
+  ok
+}
+
+// ^\d+\.\d+$
+fn is_version(s: String) -> Bool {
+  let mut dot = -1;
+  let mut i = 0;
+  while i < len(s) {
+    if code_at(s, i) == 46 && dot < 0 { dot = i; }
+    i = i + 1;
+  }
+  dot > 0 && is_digits(s, 0, dot) && is_digits(s, dot + 1, len(s))
+}
+
+fn starts_with(s: String, p: String) -> Bool {
+  string_sub(s, 0, len(p)) == p
+}
+
+// ^(mailto:|https?:).+
+fn is_contact(s: String) -> Bool {
+  (starts_with(s, "mailto:") && len(s) > 7)
+    || (starts_with(s, "https:") && len(s) > 6)
+    || (starts_with(s, "http:") && len(s) > 5)
+}
+
+/// RFC 3339 date-time, the shape JSON Schema's "date-time" format names:
+/// YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM), with field ranges checked.
+pub fn is_date_time(s: String) -> Bool {
+  if len(s) < 20 { return false; }
+  let shape = is_digits(s, 0, 4) && code_at(s, 4) == 45 && is_digits(s, 5, 7)
+    && code_at(s, 7) == 45 && is_digits(s, 8, 10)
+    && (code_at(s, 10) == 84 || code_at(s, 10) == 116)
+    && is_digits(s, 11, 13) && code_at(s, 13) == 58 && is_digits(s, 14, 16)
+    && code_at(s, 16) == 58 && is_digits(s, 17, 19);
+  if !shape { return false; }
+  let mut i = 19;
+  if code_at(s, i) == 46 {
+    i = i + 1;
+    let start = i;
+    while code_at(s, i) >= 48 && code_at(s, i) <= 57 { i = i + 1; }
+    if i == start { return false; }
+  }
+  let z = code_at(s, i);
+  let zone_ok = if z == 90 || z == 122 { i + 1 == len(s) }
+    else if z == 43 || z == 45 {
+      i + 6 == len(s) && is_digits(s, i + 1, i + 3) && code_at(s, i + 3) == 58 && is_digits(s, i + 4, i + 6)
+    } else { false };
+  let month = num(s, 5, 7);
+  let day = num(s, 8, 10);
+  zone_ok && month >= 1 && month <= 12 && day >= 1 && day <= days_in(num(s, 0, 4), month)
+    && num(s, 11, 13) <= 23 && num(s, 14, 16) <= 59 && num(s, 17, 19) <= 60
+}
+
+fn num(s: String, from: Int, to: Int) -> Int {
+  let mut n = 0;
+  let mut i = from;
+  while i < to {
+    n = n * 10 + (code_at(s, i) - 48);
+    i = i + 1;
+  }
+  n
+}
+
+/// An array of strings at `ptr`, or findings saying why not.
+fn string_list(v: Jv, ptr: String, code: String) -> ([String], [Finding]) {
+  match v {
+    JArr(items) => {
+      let mut out = [];
+      let mut fs = [];
+      let mut i = 0;
+      for x in items {
+        match x {
+          JStr(s) => { out = out ++ [s]; },
+          _ => {
+            fs = fs ++ [finding(SevError, code, child(ptr, int_to_string(i)),
+                    "expected a string, found " ++ type_name(x))];
+          }
+        }
+        i = i + 1;
+      }
+      let result = (out, fs);
+      result
+    },
+    _ => ([], [finding(SevError, code, ptr, "expected an array of strings, found " ++ type_name(v))])
+  }
+}
+
+fn status_at(v: Option<Jv>, ptr: String) -> (Option<Status>, [Finding]) {
+  match v {
+    None => (None, [finding(SevError, "schema.policy.status.required", ptr, "a status is required")]),
+    Some(j) => match j {
+      JStr(s) => match status_of_string(s) {
+        Some(st) => (Some(st), []),
+        None => (None, [finding(SevError, "schema.policy.status.enum", child(ptr, "status"),
+                  "status must be allowed, refused, conditional or encouraged, not \"" ++ s ++ "\"")])
+      },
+      _ => (None, [finding(SevError, "schema.policy.status.type", child(ptr, "status"),
+             "status must be a string, found " ++ type_name(j))])
+    }
+  }
+}
+
+fn is_policy_member(k: String) -> Bool {
+  k == "status" || k == "conditions" || k == "scope" || k == "exceptions"
+    || k == "rationale" || k == "alternatives" || k == "purpose" || k == "note"
+}
+
+fn read_exception(x: Jv, ptr: String, outer: Status) -> (Option<Exception>, [Finding]) {
+  match x {
+    JObj(_) => {
+      let mut fs = [];
+      let path = match member(x, "path") {
+        Some(JStr(p)) => p,
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.exception.path.type", child(ptr, "path"),
+                 "path must be a string, found " ++ type_name(other))];
+          ""
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.exception.path.required", ptr, "an exception needs a path")];
+          ""
+        }
+      };
+      let (st, sfs) = status_at(member(x, "status"), ptr);
+      fs = fs ++ sfs;
+      fs = fs ++ want_string(x, "note", ptr, "schema.exception.note");
+      let conditions = match member(x, "conditions") {
+        Some(c) => {
+          let (cs, cfs) = string_list(c, child(ptr, "conditions"), "schema.exception.conditions");
+          fs = fs ++ cfs;
+          cs
+        },
+        None => []
+      };
+      if path != "" && !starts_with(path, "/") && !starts_with(path, "*") {
+        fs = fs ++ [finding(SevWarning, "draft.scope.pattern-relative", child(ptr, "path"),
+               "a path pattern is matched against the whole request path, which starts with \"/\"; this one can never match")];
+      }
+      match st {
+        Some(s) => {
+          if !narrows(s, outer) {
+            fs = fs ++ [finding(SevError, "draft.precedence.exception-widens", child(ptr, "status"),
+                   "an exception MUST NOT grant a usage its policy refuses: \"" ++ status_name(s)
+                   ++ "\" permits more than the policy's \"" ++ status_name(outer)
+                   ++ "\"; it is evaluated as \"" ++ status_name(outer) ++ "\"")];
+          }
+          if path == "" { (None, fs) } else { (Some(#{ path: path, status: s, conditions: conditions }), fs) }
+        },
+        None => (None, fs)
+      }
+    },
+    _ => (None, [finding(SevError, "schema.exception.type", ptr, "an exception must be an object, found " ++ type_name(x))])
+  }
+}
+
+fn read_scope(v: Jv, ptr: String) -> (Scope, [Finding]) {
+  match v {
+    JStr(s) => {
+      if s == "all" { (ScopeAll, []) }
+      else { (ScopePaths([]), [finding(SevError, "schema.policy.scope.const", ptr,
+               "a string scope must be \"all\"; a single pattern belongs in an array")]) }
+    },
+    JArr(_) => {
+      let (pats, fs) = string_list(v, ptr, "schema.policy.scope.items");
+      let mut more = fs;
+      let mut i = 0;
+      for p in pats {
+        if !starts_with(p, "/") && !starts_with(p, "*") {
+          more = more ++ [finding(SevWarning, "draft.scope.pattern-relative", child(ptr, int_to_string(i)),
+                   "a path pattern is matched against the whole request path, which starts with \"/\"; this one can never match")];
+        }
+        i = i + 1;
+      }
+      let result = (ScopePaths(pats), more);
+      result
+    },
+    _ => (ScopePaths([]), [finding(SevError, "schema.policy.scope.type", ptr,
+           "scope must be \"all\" or an array of path patterns, found " ++ type_name(v))])
+  }
+}
+
+fn read_policy(key: String, v: Jv, ptr: String) -> (Option<Policy>, [Finding]) {
+  match v {
+    JObj(fields) => {
+      let mut fs = [];
+      for f in fields {
+        let (k, _) = f;
+        if !is_policy_member(k) {
+          fs = fs ++ [finding(SevError, "schema.policy.additional", child(ptr, k),
+                 "\"" ++ k ++ "\" is not a policy member (the schema forbids additional members here)")];
+        }
+      }
+      let (st, sfs) = status_at(member(v, "status"), ptr);
+      fs = fs ++ sfs;
+      let conditions = match member(v, "conditions") {
+        Some(c) => {
+          let (cs, cfs) = string_list(c, child(ptr, "conditions"), "schema.policy.conditions");
+          fs = fs ++ cfs;
+          cs
+        },
+        None => []
+      };
+      let scope = match member(v, "scope") {
+        Some(s) => {
+          let (sc, scfs) = read_scope(s, child(ptr, "scope"));
+          fs = fs ++ scfs;
+          sc
+        },
+        None => {
+          fs = fs ++ [finding(SevInfo, "draft.scope.absent", ptr,
+                 "no scope given; read as \"all\"")];
+          ScopeAll
+        }
+      };
+      for name in ["rationale", "alternatives", "note"] {
+        match member(v, name) {
+          Some(JStr(_)) => {},
+          Some(other) => {
+            fs = fs ++ [finding(SevError, "schema.policy." ++ name ++ ".type", child(ptr, name),
+                   name ++ " must be a string, found " ++ type_name(other))];
+          },
+          None => {}
+        }
+      }
+      match member(v, "purpose") {
+        Some(p) => {
+          let (_, pfs) = string_list(p, child(ptr, "purpose"), "schema.policy.purpose");
+          fs = fs ++ pfs;
+        },
+        None => {}
+      }
+      match st {
+        None => (None, fs),
+        Some(s) => {
+          match s {
+            Conditional => {
+              if len(conditions) == 0 {
+                fs = fs ++ [finding(SevWarning, "schema.policy.conditions.missing", ptr,
+                       "a conditional policy names no conditions, so a client cannot tell how to satisfy it")];
+              }
+            },
+            _ => {
+              if len(conditions) > 0 {
+                fs = fs ++ [finding(SevInfo, "schema.policy.conditions.unused", child(ptr, "conditions"),
+                       "conditions are given but the status is \"" ++ status_name(s) ++ "\"; they are not applied")];
+              }
+            }
+          }
+          let mut exceptions = [];
+          match member(v, "exceptions") {
+            Some(JArr(items)) => {
+              let mut i = 0;
+              for x in items {
+                let (e, efs) = read_exception(x, child(child(ptr, "exceptions"), int_to_string(i)), s);
+                fs = fs ++ efs;
+                match e {
+                  Some(ex) => {
+                    exceptions = exceptions ++ [ex];
+                    if outside_scope(scope, ex.path) {
+                      fs = fs ++ [finding(SevWarning, "draft.scope.exception-outside",
+                             child(child(child(ptr, "exceptions"), int_to_string(i)), "path"),
+                             "this exception names a path outside its policy's scope, so it never applies (ADR 0005)")];
+                    }
+                  },
+                  None => {}
+                }
+                i = i + 1;
+              }
+            },
+            Some(other) => {
+              fs = fs ++ [finding(SevError, "schema.policy.exceptions.type", child(ptr, "exceptions"),
+                     "exceptions must be an array, found " ++ type_name(other))];
+            },
+            None => {}
+          }
+          let result = (Some(#{ category: key, status: s, conditions: conditions, scope: scope, exceptions: exceptions }), fs);
+          result
+        }
+      }
+    },
+    _ => (None, [finding(SevError, "schema.policy.type", ptr, "a policy must be an object, found " ++ type_name(v))])
+  }
+}
+
+fn has_dot(s: String) -> Bool {
+  let mut d = false;
+  let mut i = 0;
+  while i < len(s) {
+    if code_at(s, i) == 46 { d = true; }
+    i = i + 1;
+  }
+  d
+}
+
+fn optional_string(root: Jv, key: String, code: String) -> (Option<String>, [Finding]) {
+  match member(root, key) {
+    Some(JStr(s)) => (Some(s), []),
+    Some(other) => (None, [finding(SevError, code, "/" ++ pointer_token(key),
+                     key ++ " must be a string, found " ++ type_name(other))]),
+    None => (None, [])
+  }
+}
+
+/// Read a parsed manifest. `now` is the current time as an RFC 3339
+/// UTC string ("2026-12-01T00:00:00Z"), used only to say whether the
+/// manifest has expired; pass "" to skip that check.
+pub fn read_manifest(root: Jv, now: String) -> Loaded {
+  match root {
+    JObj(_) => {
+      let mut fs = [];
+      let version = match member(root, "aibdp_version") {
+        Some(JStr(s)) => {
+          if !is_version(s) {
+            fs = fs ++ [finding(SevError, "schema.aibdp_version.pattern", "/aibdp_version",
+                   "aibdp_version must look like \"0.2\", not \"" ++ s ++ "\"")];
+          }
+          s
+        },
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.aibdp_version.type", "/aibdp_version",
+                 "aibdp_version must be a string, found " ++ type_name(other))];
+          ""
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.aibdp_version.required", "", "aibdp_version is required")];
+          ""
+        }
+      };
+      let contact = match member(root, "contact") {
+        Some(JStr(s)) => {
+          if !is_contact(s) {
+            fs = fs ++ [finding(SevError, "schema.contact.pattern", "/contact",
+                   "contact must be a mailto:, http: or https: URI")];
+          } else if starts_with(s, "http:") {
+            fs = fs ++ [finding(SevWarning, "estate.contact.http", "/contact",
+                   "contact uses plain http:; prefer https:")];
+          }
+          s
+        },
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.contact.type", "/contact",
+                 "contact must be a string, found " ++ type_name(other))];
+          ""
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.contact.required", "", "contact is required")];
+          ""
+        }
+      };
+      let mut policies = [];
+      match member(root, "policies") {
+        Some(JObj(entries)) => {
+          if len(entries) == 0 {
+            fs = fs ++ [finding(SevError, "schema.policies.min", "/policies", "policies must declare at least one usage")];
+          }
+          for e in entries {
+            let (k, v) = e;
+            let ptr = child("/policies", k);
+            if !is_known_category(k) {
+              if has_dot(k) {
+                fs = fs ++ [finding(SevInfo, "draft.category.extension", ptr,
+                       "\"" ++ k ++ "\" is an extension category; AI systems that do not know it will ignore it")];
+              } else {
+                fs = fs ++ [finding(SevWarning, "draft.category.unprefixed", ptr,
+                       "\"" ++ k ++ "\" is not a known category; custom keys SHOULD use reverse-DNS prefixing, such as \"com.example." ++ k ++ "\"")];
+              }
+            }
+            let (p, pfs) = read_policy(k, v, ptr);
+            fs = fs ++ pfs;
+            match p {
+              Some(pol) => { policies = policies ++ [pol]; },
+              None => {}
+            }
+          }
+        },
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.policies.type", "/policies",
+                 "policies must be an object, found " ++ type_name(other))];
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.policies.required", "", "policies is required")];
+        }
+      };
+      let (expires, efs) = optional_string(root, "expires", "schema.expires.type");
+      fs = fs ++ efs;
+      match expires {
+        Some(e) => {
+          if !is_date_time(e) {
+            fs = fs ++ [finding(SevError, "schema.expires.format", "/expires",
+                   "expires must be an RFC 3339 date-time, such as \"2027-02-08T23:59:59Z\"")];
+          } else if now != "" && is_utc_seconds(e) && is_utc_seconds(now) && e < now {
+            fs = fs ++ [finding(SevWarning, "draft.expires.past", "/expires",
+                   "the manifest expired at " ++ e ++ "; AI systems SHOULD re-fetch it")];
+          }
+        },
+        None => {
+          fs = fs ++ [finding(SevInfo, "draft.expires.absent", "",
+                 "no expires date; the draft recommends 30 to 90 days")];
+        }
+      }
+      let (canonical, cfs) = optional_string(root, "canonical_uri", "schema.canonical_uri.type");
+      fs = fs ++ cfs;
+      match canonical {
+        Some(_) => {
+          fs = fs ++ [finding(SevInfo, "draft.canonical_uri", "/canonical_uri",
+                 "a canonical_uri is given; AI systems SHOULD fetch and respect the manifest it names")];
+        },
+        None => {}
+      }
+      let (_, pufs) = optional_string(root, "policy_uri", "schema.policy_uri.type");
+      fs = fs ++ pufs;
+      let mut mechanism = None;
+      match member(root, "enforcement") {
+        Some(JObj(_)) => {
+          match member(match member(root, "enforcement") { Some(e) => e, None => JNull }, "mechanism") {
+            Some(JStr(m)) => {
+              if !is_known_mechanism(m) {
+                fs = fs ++ [finding(SevError, "schema.enforcement.mechanism.enum", "/enforcement/mechanism",
+                       "mechanism must be http_430, legal, reputational, technical or none")];
+              }
+              mechanism = Some(m);
+            },
+            Some(other) => {
+              fs = fs ++ [finding(SevError, "schema.enforcement.mechanism.type", "/enforcement/mechanism",
+                     "mechanism must be a string, found " ++ type_name(other))];
+            },
+            None => {}
+          }
+        },
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.enforcement.type", "/enforcement",
+                 "enforcement must be an object, found " ++ type_name(other))];
+        },
+        None => {}
+      }
+      match member(root, "signature") {
+        Some(_) => {
+          fs = fs ++ [finding(SevWarning, "draft.signature.removed", "/signature",
+                 "draft-jewell-aibdp-00 removed the signature field (it named COSE with JOSE algorithms and no signing input); it is ignored")];
+        },
+        None => {}
+      }
+      fs = fs ++ check_sections(root);
+      let m = #{ version: version, contact: contact, policies: policies,
+                 expires: expires, canonical_uri: canonical, mechanism: mechanism };
+      if has_errors(fs) && len(policies) == 0 { Rejected(fs) } else { Loaded(m, fs) }
+    },
+    _ => Rejected([finding(SevError, "schema.root.type", "", "a manifest must be a JSON object, found " ++ type_name(root))])
+  }
+}
+
+// YYYY-MM-DDTHH:MM:SSZ exactly: the one shape that orders correctly as text.
+fn is_utc_seconds(s: String) -> Bool {
+  len(s) == 20 && code_at(s, 19) == 90 && is_date_time(s)
+}
+
+/// Parse and read a manifest from its text.
+pub fn load_manifest(text: String, now: String) -> Loaded {
+  match parse_json(text) {
+    JsonErr(msg, at) => Rejected([finding(SevError, "json.syntax", "",
+                         "not valid JSON: " ++ msg ++ " at offset " ++ int_to_string(at))]),
+    JsonOk(root) => read_manifest(root, now)
+  }
+}
+
+// ============================================================================
+// The remaining schema v0.2 sections. None of them changes what a policy
+// decides; they are checked so that a schema-valid verdict here agrees with
+// a JSON Schema validator (tests/core/schema-diff).
+// ============================================================================
+
+fn is_leap(y: Int) -> Bool {
+  (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in(y: Int, m: Int) -> Int {
+  if m == 2 { if is_leap(y) { 29 } else { 28 } }
+  else if m == 4 || m == 6 || m == 9 || m == 11 { 30 }
+  else { 31 }
+}
+
+/// RFC 3339 full-date, as JSON Schema's "date" format: YYYY-MM-DD.
+pub fn is_date(s: String) -> Bool {
+  len(s) == 10 && is_digits(s, 0, 4) && code_at(s, 4) == 45 && is_digits(s, 5, 7)
+    && code_at(s, 7) == 45 && is_digits(s, 8, 10)
+    && num(s, 5, 7) >= 1 && num(s, 5, 7) <= 12
+    && num(s, 8, 10) >= 1 && num(s, 8, 10) <= days_in(num(s, 0, 4), num(s, 5, 7))
+}
+
+fn is_alpha_code(c: Int) -> Bool {
+  (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+/// An absolute URI, as JSON Schema's "uri" format: a scheme, ":", and a
+/// remainder with no space, control character or characters RFC 3986 never
+/// allows unencoded.
+pub fn is_uri(s: String) -> Bool {
+  if len(s) < 2 || !is_alpha_code(code_at(s, 0)) { return false; }
+  let mut i = 1;
+  while i < len(s) && (is_alpha_code(code_at(s, i)) || (code_at(s, i) >= 48 && code_at(s, i) <= 57)
+        || code_at(s, i) == 43 || code_at(s, i) == 45 || code_at(s, i) == 46) {
+    i = i + 1;
+  }
+  if code_at(s, i) != 58 { return false; }
+  let mut ok = true;
+  let mut k = i + 1;
+  while k < len(s) {
+    let c = code_at(s, k);
+    if c <= 32 || c == 34 || c == 60 || c == 62 || c == 92 || c == 94 || c == 96
+       || c == 123 || c == 124 || c == 125 || c >= 127 {
+      ok = false;
+    }
+    k = k + 1;
+  }
+  ok
+}
+
+fn want_string(obj: Jv, key: String, ptr: String, code: String) -> [Finding] {
+  match member(obj, key) {
+    Some(JStr(_)) => [],
+    Some(other) => [finding(SevError, code, child(ptr, key), key ++ " must be a string, found " ++ type_name(other))],
+    None => []
+  }
+}
+
+fn want_formatted(obj: Jv, key: String, ptr: String, code: String, fmt: String) -> [Finding] {
+  match member(obj, key) {
+    Some(JStr(s)) => {
+      let ok = if fmt == "uri" { is_uri(s) } else if fmt == "date" { is_date(s) } else { is_date_time(s) };
+      if ok { [] } else { [finding(SevError, code, child(ptr, key), key ++ " must be a valid " ++ fmt)] }
+    },
+    Some(other) => [finding(SevError, code, child(ptr, key), key ++ " must be a string, found " ++ type_name(other))],
+    None => []
+  }
+}
+
+fn want_bool(obj: Jv, key: String, ptr: String, code: String) -> [Finding] {
+  match member(obj, key) {
+    Some(JBool(_)) => [],
+    Some(other) => [finding(SevError, code, child(ptr, key), key ++ " must be a boolean, found " ++ type_name(other))],
+    None => []
+  }
+}
+
+fn want_strings(obj: Jv, key: String, ptr: String, code: String) -> [Finding] {
+  match member(obj, key) {
+    Some(v) => {
+      let (_, fs) = string_list(v, child(ptr, key), code);
+      fs
+    },
+    None => []
+  }
+}
+
+fn is_provision_status(s: String) -> Bool {
+  s == "unrestricted" || s == "encouraged" || s == "allowed" || s == "conditional" || s == "refused"
+}
+
+fn is_signature_algorithm(s: String) -> Bool {
+  s == "ES256" || s == "ES384" || s == "ES512" || s == "RS256" || s == "RS384" || s == "RS512" || s == "EdDSA"
+}
+
+fn check_provision(v: Jv, ptr: String) -> [Finding] {
+  match v {
+    JObj(_) => {
+      let mut fs = [];
+      match member(v, "status") {
+        Some(JStr(s)) => {
+          if !is_provision_status(s) {
+            fs = fs ++ [finding(SevError, "schema.special_provision.status.enum", child(ptr, "status"),
+                   "status must be unrestricted, encouraged, allowed, conditional or refused")];
+          }
+        },
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.special_provision.status.type", child(ptr, "status"),
+                 "status must be a string, found " ++ type_name(other))];
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.special_provision.status.required", ptr, "a status is required")];
+        }
+      }
+      fs ++ want_string(v, "note", ptr, "schema.special_provision.note")
+         ++ want_strings(v, "conditions", ptr, "schema.special_provision.conditions")
+    },
+    _ => [finding(SevError, "schema.special_provision.type", ptr, "a special provision must be an object, found " ++ type_name(v))]
+  }
+}
+
+// `section` must be an object when present; `check` then reads its members.
+fn object_section(root: Jv, key: String) -> (Option<Jv>, [Finding]) {
+  match member(root, key) {
+    Some(JObj(fields)) => (Some(JObj(fields)), []),
+    Some(other) => (None, [finding(SevError, "schema." ++ key ++ ".type", "/" ++ key,
+                    key ++ " must be an object, found " ++ type_name(other))]),
+    None => (None, [])
+  }
+}
+
+fn check_sections(root: Jv) -> [Finding] {
+  let mut fs = [];
+  fs = fs ++ want_formatted(root, "canonical_uri", "", "schema.canonical_uri.format", "uri");
+  fs = fs ++ want_formatted(root, "policy_uri", "", "schema.policy_uri.format", "uri");
+  let (scope, s1) = object_section(root, "scope");
+  fs = fs ++ s1;
+  match scope {
+    Some(v) => { fs = fs ++ want_strings(v, "applies_to", "/scope", "schema.scope.applies_to"); },
+    None => {}
+  }
+  let (prov, s2) = object_section(root, "special_provisions");
+  fs = fs ++ s2;
+  match prov {
+    Some(JObj(entries)) => {
+      for e in entries {
+        let (k, v) = e;
+        fs = fs ++ check_provision(v, child("/special_provisions", k));
+      }
+    },
+    _ => {}
+  }
+  let (enf, s3) = object_section(root, "enforcement");
+  match enf {
+    Some(v) => {
+      fs = fs ++ want_string(v, "note", "/enforcement", "schema.enforcement.note")
+              ++ want_bool(v, "contact_before_litigation", "/enforcement", "schema.enforcement.contact_before_litigation")
+              ++ want_string(v, "preferred_resolution", "/enforcement", "schema.enforcement.preferred_resolution");
+    },
+    None => {}
+  }
+  let (meta, s4) = object_section(root, "metadata");
+  fs = fs ++ s4;
+  match meta {
+    Some(v) => {
+      fs = fs ++ want_formatted(v, "created", "/metadata", "schema.metadata.created", "date")
+              ++ want_formatted(v, "last_modified", "/metadata", "schema.metadata.last_modified", "date")
+              ++ want_string(v, "author", "/metadata", "schema.metadata.author")
+              ++ want_string(v, "organization", "/metadata", "schema.metadata.organization")
+              ++ want_string(v, "project", "/metadata", "schema.metadata.project")
+              ++ want_formatted(v, "repository", "/metadata", "schema.metadata.repository", "uri")
+              ++ want_strings(v, "related_standards", "/metadata", "schema.metadata.related_standards");
+    },
+    None => {}
+  }
+  let (phil, s5) = object_section(root, "philosophy");
+  fs = fs ++ s5;
+  match phil {
+    Some(v) => {
+      fs = fs ++ want_string(v, "core_principle", "/philosophy", "schema.philosophy.core_principle")
+              ++ want_strings(v, "values", "/philosophy", "schema.philosophy.values")
+              ++ want_string(v, "quote", "/philosophy", "schema.philosophy.quote");
+    },
+    None => {}
+  }
+  let (sig, s6) = object_section(root, "signature");
+  fs = fs ++ s6;
+  match sig {
+    Some(v) => {
+      match member(v, "algorithm") {
+        Some(JStr(a)) => {
+          if !is_signature_algorithm(a) {
+            fs = fs ++ [finding(SevError, "schema.signature.algorithm.enum", "/signature/algorithm",
+                   "algorithm must be one of ES256, ES384, ES512, RS256, RS384, RS512, EdDSA")];
+          }
+        },
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.signature.algorithm.type", "/signature/algorithm",
+                 "algorithm must be a string, found " ++ type_name(other))];
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.signature.algorithm.required", "/signature", "algorithm is required")];
+        }
+      }
+      match member(v, "value") {
+        Some(JStr(_)) => {},
+        Some(other) => {
+          fs = fs ++ [finding(SevError, "schema.signature.value.type", "/signature/value",
+                 "value must be a string, found " ++ type_name(other))];
+        },
+        None => {
+          fs = fs ++ [finding(SevError, "schema.signature.value.required", "/signature", "value is required")];
+        }
+      }
+      fs = fs ++ want_formatted(v, "public_key_uri", "/signature", "schema.signature.public_key_uri", "uri")
+              ++ want_string(v, "note", "/signature", "schema.signature.note");
+    },
+    None => {}
+  }
+  let result = fs;
+  result
+}
+
+// A literal exception path that no scope pattern matches can never apply
+// (decide reads exceptions only inside the scope, ADR 0005). A pattern with
+// wildcards would need set inclusion between patterns; it is not judged.
+fn outside_scope(scope: Scope, path: String) -> Bool {
+  match scope {
+    ScopeAll => false,
+    ScopePaths(pats) => {
+      if literal_prefix_len(path) < len(path) {
+        false
+      } else {
+        let mut hit = false;
+        for p in pats {
+          if glob_match(p, path) { hit = true; }
+        }
+        !hit
+      }
+    }
+  }
+}
