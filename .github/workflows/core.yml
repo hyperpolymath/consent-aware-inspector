@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+#
+# The AffineScript core: build the compiler from the commit pinned in
+# core/affinescript.pin (from source, never a downloaded binary), compile
+# every core module to Bun ES modules, and run tests/core.
+name: Core
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core (pinned compiler, Bun tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the compiler built at the pin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/affinescript
+            ~/.opam
+          key: affinescript-${{ runner.os }}-${{ hashFiles('core/affinescript.pin') }}
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.3.12'
+      - name: Build the compiler from source
+        run: scripts/build-affinescript.sh --setup-ocaml
+      - name: Compile the core
+        run: scripts/build-core.sh
+      - name: Test the core
+        run: bun test tests/core

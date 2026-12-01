@@ -145,3 +145,7 @@ verification/proofs/coq/*.glob
 verification/proofs/coq/.*.aux
 # Agda compiled proof artifacts
 verification/proofs/agda/*.agdai
+
+# Core build outputs (scripts/build-affinescript.sh, scripts/build-core.sh)
+/build/affinescript/
+/build/core/

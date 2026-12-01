@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= Schema agreement experiment
+
+The question: does `core/manifest.affine` call a manifest schema-valid
+exactly when an independent JSON Schema validator does?
+
+== Method
+
+Start from the two fixture manifests. Mutate each one to three times at
+random (replace a value with junk, delete a member, add a member), with a
+fixed seed. For each mutant, compare:
+
+* Ajv 8.17.1 (`Ajv2020`, with ajv-formats 3.0.1) against
+  `aibdp-schema-v0.2.json`, and
+* whether the core reports any `error` finding whose code starts `schema.`.
+
+Draft-level findings (`draft.*`, `estate.*`) are not part of the comparison,
+because the schema does not express them.
+
+== Run it
+
+[source,sh]
+----
+scripts/build-core.sh
+mkdir -p /tmp/ajv && (cd /tmp/ajv && bun add ajv@8.17.1 ajv-formats@3.0.1)
+NODE_PATH=/tmp/ajv/node_modules bun tests/core/schema-diff/diff.mjs \
+  path/to/consent-aware-web/schemas/aibdp-schema-v0.2.json
+----
+
+== Result (2026-12-01, consent-aware-web at 30a2ab4)
+
+[cols="1,1,1,1"]
+|===
+| Run | Agree | Ajv rejects, core accepts | Core rejects, Ajv accepts
+
+| First, before the remaining sections were checked | 2,714 of 3,000 | 286 | 0
+| After `check_sections` | 2,997 of 3,000 | 3 (exception `note` type) | 0
+| Final | 20,000 of 20,000 | 0 | 0
+|===
+
+The core never rejected a manifest Ajv accepted. Every disagreement was a
+schema rule the core did not yet check, and each was added.
+
+It is not in CI yet: running Ajv there needs a `package.json` with the
+estate's lock files (`bun.lock`, `deno.lock`, `pnpm-lock.yaml`). That is
+a follow-up.

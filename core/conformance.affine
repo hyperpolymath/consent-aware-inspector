@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// conformance: judge one HTTP response against
+// draft-jewell-http-430-consent-required-00, and, when the published
+// manifest is known, against what that manifest says.
+//
+// Finding codes start with "430.". A finding's pointer names the header
+// field ("header:Link") or the body ("body") it is about.
+
+use prelude::{ Option, Some, None };
+use jsonv::{ Jv, JStr, JObj, JArr, JsonOk, JsonErr, parse_json, member };
+use vocab::{ Status, Allowed, Refused, Conditional, Encouraged, aipref_category, status_name };
+use manifest::{ Finding, Severity, SevError, SevWarning, SevInfo, Manifest, finding };
+use decide::{ Decision, Undeclared, OutOfScope, Decided, decide };
+use headers::{ field, link_targets, content_usage, cache_directives, has_directive };
+
+fn lower(s: String) -> String {
+  to_lowercase(s)
+}
+
+fn body_names_category(body: String, category: String, aipref: String) -> Bool {
+  string_find(body, category) >= 0 || (aipref != "" && string_find(body, aipref) >= 0)
+}
+
+fn mentions_any(body: String, items: [String]) -> Bool {
+  let mut hit = false;
+  for c in items {
+    if c != "" && string_find(body, c) >= 0 { hit = true; }
+  }
+  hit
+}
+
+fn pref_for(prefs: [(String, String)], key: String) -> String {
+  let mut v = "";
+  for p in prefs {
+    let (k, x) = p;
+    if k == key { v = x; }
+  }
+  v
+}
+
+/// Judge a response. `category` is the AIBDP usage category the request
+/// declared ("" when unknown) and `path` its request path. `m` is the
+/// origin's manifest when it was fetched.
+pub fn check_response(status: Int, headers: [(String, String)], body: String,
+                      category: String, path: String, m: Option<Manifest>) -> [Finding] {
+  if status != 430 {
+    return [finding(SevInfo, "430.not-430", "status",
+            "the response status is " ++ int_to_string(status) ++ ", not 430; there is nothing to judge")];
+  }
+  let mut fs = [];
+  let aipref = match aipref_category(category) { Some(a) => a, None => "" };
+
+  // Link: rel="usage-preferences" (SHOULD).
+  let targets = match field(headers, "link") {
+    Some(v) => link_targets(v, "usage-preferences"),
+    None => []
+  };
+  if len(targets) == 0 {
+    fs = fs ++ [finding(SevWarning, "430.link.missing", "header:Link",
+           "a 430 response SHOULD carry a Link field with rel=\"usage-preferences\" naming the preference it applied")];
+  } else if len(targets) > 1 {
+    fs = fs ++ [finding(SevInfo, "430.link.several", "header:Link",
+           "more than one usage-preferences link; a client cannot tell which preference was applied")];
+  }
+
+  // The representation (SHOULD explain which category was refused).
+  if trim(body) == "" {
+    fs = fs ++ [finding(SevWarning, "430.body.missing", "body",
+           "a 430 response SHOULD include a representation saying which usage category was refused")];
+  } else {
+    let ctype = match field(headers, "content-type") { Some(v) => lower(v), None => "" };
+    if string_find(ctype, "json") >= 0 {
+      match parse_json(body) {
+        JsonErr(msg, at) => {
+          fs = fs ++ [finding(SevWarning, "430.body.invalid-json", "body",
+                 "the body is labelled JSON but is not: " ++ msg ++ " at offset " ++ int_to_string(at))];
+        },
+        JsonOk(_) => {}
+      }
+    }
+    if category != "" && !body_names_category(body, category, aipref) {
+      fs = fs ++ [finding(SevInfo, "430.body.no-category", "body",
+             "the body does not name the refused category (\"" ++ category ++ "\"" ++
+             (if aipref != "" { " or \"" ++ aipref ++ "\"" } else { "" }) ++ ")")];
+    }
+  }
+
+  // Caching (SHOULD send explicit directives where the preference may change).
+  match field(headers, "cache-control") {
+    None => {
+      fs = fs ++ [finding(SevInfo, "430.cache.implicit", "header:Cache-Control",
+             "no Cache-Control: a 430 is heuristically cacheable, so a stale one may refuse a usage the origin later permits")];
+    },
+    Some(_) => {}
+  }
+
+  // A preference is not an authorisation decision.
+  match field(headers, "www-authenticate") {
+    Some(_) => {
+      fs = fs ++ [finding(SevWarning, "430.auth.challenge", "header:WWW-Authenticate",
+             "a 430 is not an authorisation decision; a credential challenge invites the retry with credentials the draft says clients SHOULD NOT make")];
+    },
+    None => {}
+  }
+
+  // Content-Usage on the response.
+  let (prefs, bad) = match field(headers, "content-usage") {
+    Some(v) => content_usage(v),
+    None => ([], [])
+  };
+  for b in bad {
+    fs = fs ++ [finding(SevWarning, "430.content-usage.invalid", "header:Content-Usage",
+           "\"" ++ b ++ "\" is not a category=y or category=n member")];
+  }
+  let header_pref = if aipref != "" { pref_for(prefs, aipref) } else { "" };
+  if header_pref == "y" {
+    fs = fs ++ [finding(SevError, "430.content-usage.permits", "header:Content-Usage",
+           "the response's own Content-Usage allows " ++ aipref ++ ", yet it refuses that usage with 430")];
+  }
+
+  // Against the published manifest.
+  match m {
+    None => {},
+    Some(man) => {
+      if category != "" {
+        match decide(man, category, path) {
+          Decided(s, conditions, via, _) => {
+            match s {
+              Allowed => {
+                fs = fs ++ [finding(SevError, "430.manifest.permits", "status",
+                       "the manifest allows " ++ category ++ " on " ++ path ++ " (" ++ via ++ "); 430 applies only where a preference disallows the usage")];
+              },
+              Encouraged => {
+                fs = fs ++ [finding(SevError, "430.manifest.permits", "status",
+                       "the manifest encourages " ++ category ++ " on " ++ path ++ " (" ++ via ++ "); 430 applies only where a preference disallows the usage")];
+              },
+              Conditional => {
+                if !mentions_any(body, conditions) && string_find(body, "condition") < 0 {
+                  fs = fs ++ [finding(SevWarning, "430.conditions.unstated", "body",
+                         "the manifest makes " ++ category ++ " conditional; the response SHOULD indicate the unmet conditions")];
+                }
+              },
+              Refused => {}
+            }
+          },
+          _ => {
+            if header_pref != "n" {
+              fs = fs ++ [finding(SevWarning, "430.manifest.silent", "status",
+                     "the manifest states no preference for " ++ category ++ " on " ++ path ++
+                     ", and the response carries none; the 430 has no published preference behind it")];
+            }
+          }
+        }
+      }
+    }
+  }
+  let result = fs;
+  result
+}

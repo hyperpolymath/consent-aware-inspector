@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// jsonv: a pure AffineScript JSON reader (RFC 8259), with no host parser.
+//
+// The stdlib `json::parse` reaches a Zig library through `extern fn`, and
+// that library is not yet available to the Bun backend. The core needs JSON
+// on every shell, so it reads JSON itself. Errors carry the byte offset at
+// which reading stopped, so a report can point at the fault.
+//
+// Limits, all reported as errors rather than silently accepted:
+//   * nesting deeper than MAX_DEPTH (stack safety on hostile input)
+//   * a duplicate member name in one object (I-JSON, RFC 7493 §2.3)
+//   * an unpaired UTF-16 surrogate in a \u escape (I-JSON §2.1)
+
+use prelude::{ Option, Some, None };
+
+pub type Jv =
+    JNull
+  | JBool(Bool)
+  | JNum(Float)
+  | JStr(String)
+  | JArr([Jv])
+  | JObj([(String, Jv)])
+
+pub type Parsed =
+    POk(Jv, Int)
+  | PErr(String, Int)
+
+pub type JsonResult =
+    JsonOk(Jv)
+  | JsonErr(String, Int)
+
+const MAX_DEPTH: Int = 64;
+
+fn code_at(s: String, i: Int) -> Int {
+  string_char_code_at(s, i)
+}
+
+// One code point as a String. The Bun backend has no Char-to-String builtin,
+// and string_from_char_code keeps only the low 8 bits, so this goes through
+// int_to_char (String.fromCodePoint on Bun) and show, which is the identity
+// on a JS string. Upstream gap, recorded in docs/status/ROADMAP.adoc.
+fn string_from_code(n: Int) -> String {
+  show(int_to_char(n))
+}
+
+fn is_ws(c: Int) -> Bool {
+  c == 32 || c == 10 || c == 9 || c == 13
+}
+
+fn skip_ws(s: String, start: Int) -> Int {
+  let mut i = start;
+  while is_ws(code_at(s, i)) {
+    i = i + 1;
+  }
+  i
+}
+
+fn is_digit_code(c: Int) -> Bool {
+  c >= 48 && c <= 57
+}
+
+fn hex_val(c: Int) -> Int {
+  if c >= 48 && c <= 57 { c - 48 }
+  else if c >= 65 && c <= 70 { c - 55 }
+  else if c >= 97 && c <= 102 { c - 87 }
+  else { -1 }
+}
+
+// Four hex digits at i, or -1.
+fn hex4(s: String, i: Int) -> Int {
+  let a = hex_val(code_at(s, i));
+  let b = hex_val(code_at(s, i + 1));
+  let c = hex_val(code_at(s, i + 2));
+  let d = hex_val(code_at(s, i + 3));
+  if a < 0 || b < 0 || c < 0 || d < 0 { -1 } else { ((a * 16 + b) * 16 + c) * 16 + d }
+}
+
+fn expect_word(s: String, i: Int, word: String, v: Jv) -> Parsed {
+  if string_sub(s, i, len(word)) == word {
+    POk(v, i + len(word))
+  } else {
+    PErr("unexpected token", i)
+  }
+}
+
+// A JSON string starting at the opening quote at `start`.
+// Returns the decoded text and the index just past the closing quote,
+// or an error message and offset.
+fn read_string(s: String, start: Int) -> Parsed {
+  let mut out = "";
+  let mut i = start + 1;
+  let mut run = i;
+  let mut err = "";
+  let mut err_at = -1;
+  let mut done = false;
+  while !done && err_at < 0 {
+    let c = code_at(s, i);
+    if c < 0 {
+      err = "unterminated string";
+      err_at = i;
+    } else if c == 34 {
+      out = out ++ string_sub(s, run, i - run);
+      done = true;
+    } else if c < 32 {
+      err = "control character in string";
+      err_at = i;
+    } else if c == 92 {
+      out = out ++ string_sub(s, run, i - run);
+      let e = code_at(s, i + 1);
+      if e == 34 { out = out ++ "\""; i = i + 2; }
+      else if e == 92 { out = out ++ "\\"; i = i + 2; }
+      else if e == 47 { out = out ++ "/"; i = i + 2; }
+      else if e == 98 { out = out ++ string_from_code(8); i = i + 2; }
+      else if e == 102 { out = out ++ string_from_code(12); i = i + 2; }
+      else if e == 110 { out = out ++ "\n"; i = i + 2; }
+      else if e == 114 { out = out ++ "\r"; i = i + 2; }
+      else if e == 116 { out = out ++ "\t"; i = i + 2; }
+      else if e == 117 {
+        let u = hex4(s, i + 2);
+        if u < 0 {
+          err = "bad \\u escape";
+          err_at = i;
+        } else if u >= 55296 && u <= 56319 {
+          // High surrogate: a low surrogate escape must follow.
+          let lo = if code_at(s, i + 6) == 92 && code_at(s, i + 7) == 117 { hex4(s, i + 8) } else { -1 };
+          if lo >= 56320 && lo <= 57343 {
+            out = out ++ string_from_code(65536 + (u - 55296) * 1024 + (lo - 56320));
+            i = i + 12;
+          } else {
+            err = "unpaired surrogate";
+            err_at = i;
+          }
+        } else if u >= 56320 && u <= 57343 {
+          err = "unpaired surrogate";
+          err_at = i;
+        } else {
+          out = out ++ string_from_code(u);
+          i = i + 6;
+        }
+      } else {
+        err = "bad escape";
+        err_at = i;
+      }
+      run = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  if err_at >= 0 { PErr(err, err_at) } else { POk(JStr(out), i + 1) }
+}
+
+// RFC 8259 number grammar: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+fn read_number(s: String, start: Int) -> Parsed {
+  let mut i = start;
+  if code_at(s, i) == 45 { i = i + 1; }
+  let first = code_at(s, i);
+  if first == 48 {
+    i = i + 1;
+  } else if first >= 49 && first <= 57 {
+    while is_digit_code(code_at(s, i)) { i = i + 1; }
+  } else {
+    return PErr("bad number", i);
+  }
+  if code_at(s, i) == 46 {
+    i = i + 1;
+    if !is_digit_code(code_at(s, i)) { return PErr("bad number", i); }
+    while is_digit_code(code_at(s, i)) { i = i + 1; }
+  }
+  let e = code_at(s, i);
+  if e == 101 || e == 69 {
+    i = i + 1;
+    let sign = code_at(s, i);
+    if sign == 43 || sign == 45 { i = i + 1; }
+    if !is_digit_code(code_at(s, i)) { return PErr("bad number", i); }
+    while is_digit_code(code_at(s, i)) { i = i + 1; }
+  }
+  match parse_float(string_sub(s, start, i - start)) {
+    Some(f) => POk(JNum(f), i),
+    None => PErr("bad number", start)
+  }
+}
+
+fn has_key(fields: [(String, Jv)], k: String) -> Bool {
+  let mut found = false;
+  for f in fields {
+    let (name, _) = f;
+    if name == k { found = true; }
+  }
+  found
+}
+
+fn read_value(s: String, start: Int, depth: Int) -> Parsed {
+  let i = skip_ws(s, start);
+  let c = code_at(s, i);
+  if c == 123 { read_object(s, i, depth + 1) }
+  else if c == 91 { read_array(s, i, depth + 1) }
+  else if c == 34 { read_string(s, i) }
+  else if c == 116 { expect_word(s, i, "true", JBool(true)) }
+  else if c == 102 { expect_word(s, i, "false", JBool(false)) }
+  else if c == 110 { expect_word(s, i, "null", JNull) }
+  else if c == 45 || is_digit_code(c) { read_number(s, i) }
+  else if c < 0 { PErr("unexpected end of input", i) }
+  else { PErr("unexpected token", i) }
+}
+
+fn read_array(s: String, start: Int, depth: Int) -> Parsed {
+  if depth > MAX_DEPTH { return PErr("nesting too deep", start); }
+  let mut items = [];
+  let mut i = skip_ws(s, start + 1);
+  if code_at(s, i) == 93 { return POk(JArr(items), i + 1); }
+  let mut result = PErr("", -1);
+  let mut going = true;
+  while going {
+    match read_value(s, i, depth) {
+      PErr(m, at) => { result = PErr(m, at); going = false; },
+      POk(v, next) => {
+        items = items ++ [v];
+        let j = skip_ws(s, next);
+        let c = code_at(s, j);
+        if c == 44 { i = j + 1; }
+        else if c == 93 { result = POk(JArr(items), j + 1); going = false; }
+        else { result = PErr("expected , or ]", j); going = false; }
+      }
+    }
+  }
+  result
+}
+
+fn read_object(s: String, start: Int, depth: Int) -> Parsed {
+  if depth > MAX_DEPTH { return PErr("nesting too deep", start); }
+  let mut fields = [];
+  let mut i = skip_ws(s, start + 1);
+  if code_at(s, i) == 125 { return POk(JObj(fields), i + 1); }
+  let mut result = PErr("", -1);
+  let mut going = true;
+  while going {
+    if code_at(s, i) != 34 {
+      result = PErr("expected member name", i);
+      going = false;
+    } else {
+      match read_string(s, i) {
+        PErr(m, at) => { result = PErr(m, at); going = false; },
+        POk(kv, after_key) => {
+          let key = match kv { JStr(k) => k, _ => "" };
+          let colon = skip_ws(s, after_key);
+          if code_at(s, colon) != 58 {
+            result = PErr("expected :", colon);
+            going = false;
+          } else if has_key(fields, key) {
+            result = PErr("duplicate member name", i);
+            going = false;
+          } else {
+            match read_value(s, colon + 1, depth) {
+              PErr(m, at) => { result = PErr(m, at); going = false; },
+              POk(v, next) => {
+                fields = fields ++ [(key, v)];
+                let j = skip_ws(s, next);
+                let c = code_at(s, j);
+                if c == 44 { i = skip_ws(s, j + 1); }
+                else if c == 125 { result = POk(JObj(fields), j + 1); going = false; }
+                else { result = PErr("expected , or }", j); going = false; }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  result
+}
+
+/// Parse a complete JSON text. Trailing non-whitespace is an error.
+pub fn parse_json(s: String) -> JsonResult {
+  match read_value(s, 0, 0) {
+    PErr(m, at) => JsonErr(m, at),
+    POk(v, next) => {
+      let end = skip_ws(s, next);
+      if end == len(s) { JsonOk(v) } else { JsonErr("trailing characters", end) }
+    }
+  }
+}
+
+/// The member `key` of an object, if present.
+pub fn member(v: Jv, key: String) -> Option<Jv> {
+  match v {
+    JObj(fields) => {
+      let mut found = None;
+      for f in fields {
+        let (name, value) = f;
+        if name == key { found = Some(value); }
+      }
+      found
+    },
+    _ => None
+  }
+}
+
+/// The name of a value's JSON type, for messages.
+pub fn type_name(v: Jv) -> String {
+  match v {
+    JNull => "null",
+    JBool(_) => "boolean",
+    JNum(_) => "number",
+    JStr(_) => "string",
+    JArr(_) => "array",
+    JObj(_) => "object"
+  }
+}
+
+fn escape_json(s: String) -> String {
+  let mut out = "\"";
+  let mut i = 0;
+  let mut run = 0;
+  while i < len(s) {
+    let c = code_at(s, i);
+    let rep = if c == 34 { "\\\"" }
+      else if c == 92 { "\\\\" }
+      else if c == 10 { "\\n" }
+      else if c == 13 { "\\r" }
+      else if c == 9 { "\\t" }
+      else if c == 8 { "\\b" }
+      else if c == 12 { "\\f" }
+      else if c < 32 { "\\u00" ++ hex2(c) }
+      else { "" };
+    if rep != "" {
+      out = out ++ string_sub(s, run, i - run) ++ rep;
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  out ++ string_sub(s, run, i - run) ++ "\""
+}
+
+fn hex2(n: Int) -> String {
+  let digits = "0123456789abcdef";
+  string_sub(digits, n / 16, 1) ++ string_sub(digits, n % 16, 1)
+}
+
+fn num_text(f: Float) -> String {
+  let t = float_to_string(f);
+  if ends_with_dot_zero(t) { string_sub(t, 0, len(t) - 2) } else { t }
+}
+
+fn ends_with_dot_zero(t: String) -> Bool {
+  len(t) >= 2 && string_sub(t, len(t) - 2, 2) == ".0"
+}
+
+/// Serialise a value as compact JSON, members in their stored order.
+pub fn to_text(v: Jv) -> String {
+  match v {
+    JNull => "null",
+    JBool(b) => if b { "true" } else { "false" },
+    JNum(f) => num_text(f),
+    JStr(s) => escape_json(s),
+    JArr(xs) => {
+      let mut out = "[";
+      let mut first = true;
+      for x in xs {
+        if !first { out = out ++ ","; }
+        out = out ++ to_text(x);
+        first = false;
+      }
+      out ++ "]"
+    },
+    JObj(fields) => {
+      let mut out = "{";
+      let mut first = true;
+      for f in fields {
+        let (k, x) = f;
+        if !first { out = out ++ ","; }
+        out = out ++ escape_json(k) ++ ":" ++ to_text(x);
+        first = false;
+      }
+      out ++ "}"
+    }
+  }
+}

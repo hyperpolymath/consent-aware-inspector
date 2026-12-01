@@ -13,10 +13,10 @@
   :canonical-name "consent-aware-inspector-provisioning"
   :repo         "hyperpolymath/consent-aware-inspector"
   :archetype    "library"            ; app | library | tool | theory | docs
-  :languages    "idris2 zig"           ; detected; informational
+  :languages    "affinescript idris2 zig"  ; detected; informational
   ;; Contract-verb overrides ("" = per-language default, which `just langs` shows)
-  :build        ""
-  :test         ""
+  :build        "scripts/build-affinescript.sh && scripts/build-core.sh"
+  :test         "scripts/build-core.sh && bun test tests/core"
   :bench        ""
   :lint         ""
   :fmt          ""

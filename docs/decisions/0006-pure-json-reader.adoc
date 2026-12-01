@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+= ADR 0006: The core reads JSON itself
+
+Date: 2026-12-01
+
+== Status
+
+Accepted for M1. Revisit when the stdlib JSON reader works on every backend.
+
+== Context
+
+The AffineScript stdlib reads JSON with `json::parse`, which reaches a Zig
+library (hpm-json-rsr) through `extern fn`. That library is not yet
+available to the Bun backend, and the core runs on every shell.
+
+== Decision
+
+`core/jsonv.affine` is a pure AffineScript reader for RFC 8259. It is
+stricter than a host `JSON.parse` in three ways, each from I-JSON (RFC 7493):
+it rejects duplicate member names and unpaired surrogates, and it caps
+nesting at 64 levels.
+
+== Consequences
+
+* It is tested differentially against the host `JSON.parse`
+  (`tests/core/jsonv.test.js`).
+* It is slower than a native parser: 0.56 MB took 224 ms against 3 ms for
+  `JSON.parse` (measured 2026-12-01). Manifests are a few kilobytes, so this
+  does not matter for the inspector.
+* When the stdlib reader works on the Bun backend, replacing `jsonv` is a
+  separate change with the same tests.

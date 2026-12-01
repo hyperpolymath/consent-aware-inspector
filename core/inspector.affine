@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) Jonathan D.A. Jewell <j.d.a.jewell@open.ac.uk>
+//
+// inspector: the core's boundary. Every shell (the browser extension, the
+// mobile apps, the tests) calls these functions and nothing else. Inputs
+// and outputs are strings; structured results are JSON text, so the
+// boundary is the same on every backend and can be specified in Idris2
+// (abi/, milestone M2).
+//
+//   inspect_manifest(text, now)                   -> manifest report
+//   decide_usage(text, category, path)            -> decision report
+//   check_430(status, headers, body, category, path, manifest_text)
+//                                                 -> response report
+//
+// `headers` is a JSON array of [name, value] pairs. `manifest_text` is ""
+// when the manifest was not fetched. `now` is an RFC 3339 UTC time, or "".
+
+use prelude::{ Option, Some, None };
+use jsonv::{ Jv, JNull, JBool, JNum, JStr, JArr, JObj, JsonOk, JsonErr, parse_json, to_text };
+use vocab::{ Status, status_name, known_categories };
+use manifest::{ Finding, Severity, Manifest, Policy, Exception, Scope, ScopeAll, ScopePaths, Loaded, Rejected, load_manifest, severity_name };
+use decide::{ Decision, Undeclared, OutOfScope, Decided, decide, preference };
+use conformance::{ check_response };
+
+/// The version of this boundary. A shell checks it before calling.
+pub fn abi_version() -> String {
+  "1"
+}
+
+fn strs(xs: [String]) -> Jv {
+  let mut out = [];
+  for x in xs { out = out ++ [JStr(x)]; }
+  JArr(out)
+}
+
+fn finding_json(f: Finding) -> Jv {
+  JObj([("severity", JStr(severity_name(f.severity))), ("code", JStr(f.code)),
+        ("pointer", JStr(f.pointer)), ("message", JStr(f.message))])
+}
+
+fn findings_json(fs: [Finding]) -> Jv {
+  let mut out = [];
+  for f in fs { out = out ++ [finding_json(f)]; }
+  JArr(out)
+}
+
+fn count(fs: [Finding], sev: String) -> Int {
+  let mut n = 0;
+  for f in fs {
+    if severity_name(f.severity) == sev { n = n + 1; }
+  }
+  n
+}
+
+fn summary_json(fs: [Finding]) -> Jv {
+  JObj([("errors", JNum(float(count(fs, "error")))),
+        ("warnings", JNum(float(count(fs, "warning")))),
+        ("infos", JNum(float(count(fs, "info"))))])
+}
+
+fn scope_json(s: Scope) -> Jv {
+  match s {
+    ScopeAll => JStr("all"),
+    ScopePaths(ps) => strs(ps)
+  }
+}
+
+fn exception_json(e: Exception) -> Jv {
+  JObj([("path", JStr(e.path)), ("status", JStr(status_name(e.status))), ("conditions", strs(e.conditions))])
+}
+
+fn policy_json(p: Policy) -> Jv {
+  let mut exs = [];
+  for e in p.exceptions { exs = exs ++ [exception_json(e)]; }
+  JObj([("category", JStr(p.category)), ("status", JStr(status_name(p.status))),
+        ("conditions", strs(p.conditions)), ("scope", scope_json(p.scope)),
+        ("exceptions", JArr(exs))])
+}
+
+fn opt_json(o: Option<String>) -> Jv {
+  match o {
+    Some(s) => JStr(s),
+    None => JNull
+  }
+}
+
+/// Read a manifest and report on it.
+pub fn inspect_manifest(text: String, now: String) -> String {
+  match load_manifest(text, now) {
+    Rejected(fs) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("rejected")),
+                     ("summary", summary_json(fs)), ("findings", findings_json(fs))])),
+    Loaded(m, fs) => {
+      let mut ps = [];
+      for p in m.policies { ps = ps ++ [policy_json(p)]; }
+      to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("loaded")),
+        ("summary", summary_json(fs)), ("findings", findings_json(fs)),
+        ("manifest", JObj([("aibdp_version", JStr(m.version)), ("contact", JStr(m.contact)),
+           ("expires", opt_json(m.expires)), ("canonical_uri", opt_json(m.canonical_uri)),
+           ("mechanism", opt_json(m.mechanism)), ("policies", JArr(ps))])),
+        ("known_categories", strs(known_categories()))]))
+    }
+  }
+}
+
+fn decision_json(d: Decision) -> Jv {
+  match d {
+    Undeclared => JObj([("outcome", JStr("undeclared")), ("preference", JStr(""))]),
+    OutOfScope => JObj([("outcome", JStr("out-of-scope")), ("preference", JStr(""))]),
+    Decided(s, conds, via, clamped) =>
+      JObj([("outcome", JStr("declared")), ("status", JStr(status_name(s))),
+            ("conditions", strs(conds)), ("via", JStr(via)), ("clamped", JBool(clamped)),
+            ("preference", JStr(preference(d, false)))])
+  }
+}
+
+/// What the manifest declares for one usage category on one path.
+pub fn decide_usage(text: String, category: String, path: String) -> String {
+  match load_manifest(text, "") {
+    Rejected(fs) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("rejected")),
+                     ("findings", findings_json(fs))])),
+    Loaded(m, _) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("decided")),
+                      ("category", JStr(category)), ("path", JStr(path)),
+                      ("decision", decision_json(decide(m, category, path)))]))
+  }
+}
+
+fn header_pairs(v: Jv) -> Option<[(String, String)]> {
+  match v {
+    JArr(items) => {
+      let mut out = [];
+      let mut ok = true;
+      for it in items {
+        match it {
+          JArr(pair) => {
+            if len(pair) == 2 {
+              match (pair[0], pair[1]) {
+                (JStr(k), JStr(x)) => { out = out ++ [(k, x)]; },
+                _ => { ok = false; }
+              }
+            } else {
+              ok = false;
+            }
+          },
+          _ => { ok = false; }
+        }
+      }
+      if ok { Some(out) } else { None }
+    },
+    _ => None
+  }
+}
+
+/// Judge one response. See the module comment for the arguments.
+pub fn check_430(status: Int, headers_json: String, body: String,
+                 category: String, path: String, manifest_text: String) -> String {
+  let hs = match parse_json(headers_json) {
+    JsonOk(v) => header_pairs(v),
+    JsonErr(_, _) => None
+  };
+  match hs {
+    None => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("bad-input")),
+              ("message", JStr("headers must be a JSON array of [name, value] string pairs"))])),
+    Some(headers) => {
+      let mut extra = [];
+      let m = if manifest_text == "" { None } else {
+        match load_manifest(manifest_text, "") {
+          Loaded(man, _) => Some(man),
+          Rejected(fs) => {
+            extra = fs;
+            None
+          }
+        }
+      };
+      let fs = check_response(status, headers, body, category, path, m);
+      to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("checked")),
+        ("summary", summary_json(fs)), ("findings", findings_json(fs)),
+        ("manifest_findings", findings_json(extra))]))
+    }
+  }
+}
