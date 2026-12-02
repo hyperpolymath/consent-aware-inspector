@@ -391,9 +391,9 @@ echo "=== 5b. Typed status mapping: a workflow_run commit-status publisher ==="
 # `CI/gate => status:<file>` is certified as a publisher, never as a job name.
 SUITE_REUSABLE='hyperpolymath/proven-cicd-and-workflows/.github/workflows/ci-gate.yml'
 SUITE_PIN='a0760cea695a815a96b3944f3d03ee015da856d0'
-# The shipped trigger policy (ci-gate.yml): the 12 profile workflows, completed only. Written with a
+# The shipped trigger policy (ci-gate.yml): the 14 profile workflows (the template's 12, plus Core and Proofs), completed only. Written with a
 # YAML escape for the one emoji so this file stays ASCII.
-GATE_WF='["Dogfood Gate", "\U0001F534 GATE: Invisible Character Detection", "Estate Rules", "Governance", "Lock Sync Gate", "Central Estate CI/CD Audit", "OpenSSF Compliance", "Proven Tests and Benches", "Code Quality", "Rust CI", "Secret Scanner", "CICD Squabbler"]'
+GATE_WF='["Dogfood Gate", "\U0001F534 GATE: Invisible Character Detection", "Estate Rules", "Governance", "Lock Sync Gate", "Central Estate CI/CD Audit", "OpenSSF Compliance", "Proven Tests and Benches", "Code Quality", "Rust CI", "Secret Scanner", "CICD Squabbler", "Core", "Proofs"]'
 status_tree="$WORK/status-publisher"
 fresh_status() { # fresh_status [uses] [context] [on-block]
   local uses="${1:-$SUITE_REUSABLE@$SUITE_PIN}" ctx="${2:-CI/gate}"
@@ -602,8 +602,8 @@ const on = gate.on ?? gate.true ?? {};
 need("pull_request" in on, "ci-gate.yml has no pull_request trigger");
 const prTypes = on.pull_request?.types;
 need(prTypes === undefined || prTypes === null || ["opened", "synchronize", "reopened"].every((t) => prTypes.includes(t)), "pull_request types drop opened, synchronize or reopened");
-const GATE_WORKFLOWS = ["Dogfood Gate", "\u{1F534} GATE: Invisible Character Detection", "Estate Rules", "Governance", "Lock Sync Gate", "Central Estate CI/CD Audit", "OpenSSF Compliance", "Proven Tests and Benches", "Code Quality", "Rust CI", "Secret Scanner", "CICD Squabbler"];
-need(same(on.workflow_run?.workflows, GATE_WORKFLOWS), "workflow_run workflows is not the 12 profile workflows");
+const GATE_WORKFLOWS = ["Dogfood Gate", "\u{1F534} GATE: Invisible Character Detection", "Estate Rules", "Governance", "Lock Sync Gate", "Central Estate CI/CD Audit", "OpenSSF Compliance", "Proven Tests and Benches", "Code Quality", "Rust CI", "Secret Scanner", "CICD Squabbler", "Core", "Proofs"];
+need(same(on.workflow_run?.workflows, GATE_WORKFLOWS), "workflow_run workflows is not the 14 profile workflows");
 need(same([...(on.workflow_run?.types ?? [])].sort(), ["completed"]), "workflow_run types is not exactly completed");
 need(Array.isArray(on.schedule) && on.schedule.length > 0 && on.schedule.every((s) => typeof s.cron === "string"), "no schedule cron");
 need("workflow_dispatch" in on, "no workflow_dispatch trigger");
