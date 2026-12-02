@@ -157,6 +157,74 @@ after the newest commit, and only a repository admin's label counts.
   same leaf record for the suite). It is not yet a required context; listing
   `guard / check` in the suite's profile is a later round, once the guard is on the default branch.
 
+== Mint emission and drift (stage 1)
+
+Owner ruling 2026-12-01, "Mint emits both". This repository's CI-gate
+required-check list lives in two places, and a drift gate keeps them equal:
+
+. the *suite profile* `profiles/ci-gate/<owner>/<repo>.json` in
+  hyperpolymath/proven-cicd-and-workflows, which the suite's `ci-gate.yml` reads at
+  the commit pinned in `.github/workflows/ci-gate.yml`; and
+. the *deed clause* `(ci-gate (check :job "<check-run display name>" :workflow
+  ".github/workflows/x.yml") …)` at the top level of `consent-aware-inspector_chora.deed`.
+
+The clause's grammar is in metadatastician/standards,
+`1-formats/deed/spec/CI-GATE-CLAUSE-SPEC.adoc`; its checks and the profile emitter
+are that repository's `1-formats/deed/tools/deed_lint.js`.
+
+=== The checks
+
+Owner decision: the gate is the template's 14 checks, plus `core (pinned compiler,
+Bun tests)` (`core.yml`) and the four proof jobs of `proofs.yml` (Idris2, Lean4,
+Agda and Coq): 19. The workflow `name:` of every workflow that carries a check
+(`Core` and `Proofs` among them) is listed under `workflow_run` in `ci-gate.yml`.
+
+The profile is generated from the clause, never written by hand:
+`CI_GATE_REPOSITORY=hyperpolymath/consent-aware-inspector bash scripts/ci-gate-drift.sh emit --out build/ci-gate-profile/hyperpolymath/consent-aware-inspector.json`
+(the path is gitignored; the committed copy belongs to the suite). It is submitted
+to the suite like this:
+
+[source,bash]
+----
+git clone https://github.com/hyperpolymath/proven-cicd-and-workflows
+cd proven-cicd-and-workflows && git switch -c ci-gate/hyperpolymath-consent-aware-inspector
+mkdir -p profiles/ci-gate/hyperpolymath && cp <this repo>/build/ci-gate-profile/hyperpolymath/consent-aware-inspector.json profiles/ci-gate/hyperpolymath/consent-aware-inspector.json
+bash scripts/validate-ci-gate-profile.sh profiles/ci-gate/hyperpolymath/consent-aware-inspector.json hyperpolymath/consent-aware-inspector
+# commit, push, open a pull request; after it merges, bump the pin in
+# .github/workflows/ci-gate.yml (both jobs) to the merge commit
+----
+
+Until that profile is merged and the pin is bumped, `CI/gate` fails closed (the
+suite's gate has no profile for this repository) and so does the drift check.
+Both the `ci-gate.yml` change and the pin bump edit a gate file, so the tamper
+guard (`ci-gate-tamper-guard-caller.yml`) needs the owner's approval.
+
+=== The drift check
+
+`.github/workflows/ci-gate-drift.yml` (pull requests, pushes to `main`, manual
+runs; `contents: read`) and `just ci-gate-drift` both run one script,
+`scripts/ci-gate-drift.sh check`. It:
+
+* reads the suite commit from the `uses:` lines of both the `gate` and the
+  `gate-pr` job in `ci-gate.yml`. Each must be a full 40-hex SHA and the two
+  must be the same one;
+* fetches `profiles/ci-gate/<owner>/<repo>.json` at that commit from
+  `raw.githubusercontent.com`;
+* fetches `deed_lint.js` from metadatastician/standards at a pinned commit and
+  refuses to run it unless its SHA-256 matches. The pinned commit belongs to a
+  standards pull request that has not merged: bump `LINT_SHA` and `LINT_SHA256` in
+  the script once it does;
+* runs `deed_lint.js --ci-gate-drift`, which passes only when the clause and the
+  profile hold the same set of `{workflow, job}`.
+
+It fails closed: a 404 for the profile, a deed with no clause, two different pins,
+a pin that is a tag or a branch, a checksum mismatch, a missing tool and any
+difference are each a red check. Offline, `CI_GATE_PROFILE_FILE` names a local
+profile and `CI_GATE_DEED_LINT` a local `deed_lint.js`; the self-test
+`tests/workflows/ci_gate_drift_test.sh` uses both, plus a fake `curl`. The drift
+check's own job is deliberately not in the clause: listing it needs a suite
+profile change first, which is a stage-2 step.
+
 == The README badges are generated output (GitHub Pages)
 
 Every repository minted from this template publishes one Shields-endpoint JSON
