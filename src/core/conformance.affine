@@ -42,9 +42,15 @@ fn pref_for(prefs: [(String, String)], key: String) -> String {
 
 /// Judge a response. `category` is the AIBDP usage category the request
 /// declared ("" when unknown) and `path` its request path. `m` is the
-/// origin's manifest when it was fetched.
-pub fn check_response(status: Int, headers: [(String, String)], body: String,
-                      category: String, path: String, m: Option<Manifest>) -> [Finding] {
+/// origin's manifest when it was fetched. The strings are checked scalar
+/// text (see inspector.affine); the header pairs come from JSON read out of
+/// checked text, so they are scalar text too.
+pub fn check_response(status: Int, headers: [(String, String)], checked_body: ScalarText,
+                      checked_category: ScalarText, checked_path: ScalarText,
+                      m: Option<Manifest>) -> [Finding] {
+  let body = scalar_text_to_string(checked_body);
+  let category = scalar_text_to_string(checked_category);
+  let path = scalar_text_to_string(checked_path);
   if status != 430 {
     return [finding(SevInfo, "430.not-430", "status",
             "the response status is " ++ int_to_string(status) ++ ", not 430; there is nothing to judge")];
@@ -125,7 +131,7 @@ pub fn check_response(status: Int, headers: [(String, String)], body: String,
     None => {},
     Some(man) => {
       if category != "" {
-        match decide(man, category, path) {
+        match decide(man, checked_category, checked_path) {
           Decided(s, conditions, via, _) => {
             match s {
               Allowed => {

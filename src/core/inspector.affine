@@ -14,17 +14,30 @@
 //
 // `headers` is a JSON array of [name, value] pairs. `manifest_text` is ""
 // when the manifest was not fetched. `now` is an RFC 3339 UTC time, or "".
+//
+// Every string argument is checked here, once, with scalar_text: a JS caller
+// can pass a string with a lone surrogate, and the core's index ops would
+// throw on it. Such an argument gives a "bad-input" report naming it, so the
+// boundary answers every input and never throws. The core's entry points
+// take ScalarText, so no unchecked host string can reach them.
 
 use prelude::{ Option, Some, None };
 use jsonv::{ Jv, JNull, JBool, JNum, JStr, JArr, JObj, JsonOk, JsonErr, parse_json, to_text };
-use vocab::{ Status, status_name, known_categories };
+use vocab::{ Status, status_name, known_categories, aipref_value };
 use manifest::{ Finding, Severity, Manifest, Policy, Exception, Scope, ScopeAll, ScopePaths, Loaded, Rejected, load_manifest, severity_name };
-use decide::{ Decision, Undeclared, OutOfScope, Decided, decide, preference };
+use decide::{ Decision, Undeclared, OutOfScope, Decided, decide };
 use conformance::{ check_response };
 
 /// The version of this boundary. A shell checks it before calling.
 pub fn abi_version() -> String {
   "1"
+}
+
+/// The report for an argument that is not Unicode scalar text.
+fn not_text(argument: String) -> String {
+  to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("bad-input")),
+    ("argument", JStr(argument)),
+    ("message", JStr(argument ++ " is not Unicode scalar text: it holds a lone UTF-16 surrogate"))]))
 }
 
 fn strs(xs: [String]) -> Jv {
@@ -86,7 +99,18 @@ fn opt_json(o: Option<String>) -> Jv {
 
 /// Read a manifest and report on it.
 pub fn inspect_manifest(text: String, now: String) -> String {
-  match load_manifest(text, now) {
+  match (scalar_text(text), scalar_text(now)) {
+    (Some(t), Some(n)) => {
+      let at = if now == "" { None } else { Some(n) };
+      inspect_checked(t, at)
+    },
+    (None, _) => not_text("text"),
+    (_, None) => not_text("now")
+  }
+}
+
+fn inspect_checked(text: ScalarText, at: Option<ScalarText>) -> String {
+  match load_manifest(text, at) {
     Rejected(fs) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("rejected")),
                      ("summary", summary_json(fs)), ("findings", findings_json(fs))])),
     Loaded(m, fs) => {
@@ -109,18 +133,23 @@ fn decision_json(d: Decision) -> Jv {
     Decided(s, conds, via, clamped) =>
       JObj([("outcome", JStr("declared")), ("status", JStr(status_name(s))),
             ("conditions", strs(conds)), ("via", JStr(via)), ("clamped", JBool(clamped)),
-            ("preference", JStr(preference(d, false)))])
+            ("preference", JStr(aipref_value(s, false)))])
   }
 }
 
 /// What the manifest declares for one usage category on one path.
 pub fn decide_usage(text: String, category: String, path: String) -> String {
-  match load_manifest(text, "") {
-    Rejected(fs) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("rejected")),
-                     ("findings", findings_json(fs))])),
-    Loaded(m, _) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("decided")),
-                      ("category", JStr(category)), ("path", JStr(path)),
-                      ("decision", decision_json(decide(m, category, path)))]))
+  match (scalar_text(text), scalar_text(category), scalar_text(path)) {
+    (Some(t), Some(c), Some(p)) => match load_manifest(t, None) {
+      Rejected(fs) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("rejected")),
+                       ("findings", findings_json(fs))])),
+      Loaded(m, _) => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("decided")),
+                        ("category", JStr(category)), ("path", JStr(path)),
+                        ("decision", decision_json(decide(m, c, p)))]))
+    },
+    (None, _, _) => not_text("text"),
+    (_, None, _) => not_text("category"),
+    (_, _, None) => not_text("path")
   }
 }
 
@@ -153,17 +182,35 @@ fn header_pairs(v: Jv) -> Option<[(String, String)]> {
 /// Judge one response. See the module comment for the arguments.
 pub fn check_430(status: Int, headers_json: String, body: String,
                  category: String, path: String, manifest_text: String) -> String {
+  match (scalar_text(headers_json), scalar_text(body), scalar_text(category),
+         scalar_text(path), scalar_text(manifest_text)) {
+    (Some(h), Some(b), Some(c), Some(p), Some(mt)) => {
+      let manifest = if manifest_text == "" { None } else { Some(mt) };
+      check_checked(status, scalar_text_to_string(h), b, c, p, manifest)
+    },
+    (None, _, _, _, _) => not_text("headers"),
+    (_, None, _, _, _) => not_text("body"),
+    (_, _, None, _, _) => not_text("category"),
+    (_, _, _, None, _) => not_text("path"),
+    (_, _, _, _, None) => not_text("manifest_text")
+  }
+}
+
+fn check_checked(status: Int, headers_json: String, body: ScalarText, category: ScalarText,
+                 path: ScalarText, manifest_text: Option<ScalarText>) -> String {
   let hs = match parse_json(headers_json) {
     JsonOk(v) => header_pairs(v),
     JsonErr(_, _) => None
   };
   match hs {
     None => to_text(JObj([("abi", JStr(abi_version())), ("result", JStr("bad-input")),
+              ("argument", JStr("headers")),
               ("message", JStr("headers must be a JSON array of [name, value] string pairs"))])),
     Some(headers) => {
       let mut extra = [];
-      let m = if manifest_text == "" { None } else {
-        match load_manifest(manifest_text, "") {
+      let m = match manifest_text {
+        None => None,
+        Some(mt) => match load_manifest(mt, None) {
           Loaded(man, _) => Some(man),
           Rejected(fs) => {
             extra = fs;

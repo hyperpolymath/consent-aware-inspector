@@ -50,8 +50,19 @@ around silently here.
    parsed as a call on its Unit value. `src/core/` binds such tuples with `let`.
 ** That type error (`Expected a function type, got Unit`) carries no source
    location, even with `check --json`.
-** No Char-to-String builtin, and `string_from_char_code` keeps only 8 bits.
-   `src/core/` goes through `show(int_to_char(n))`.
+** Fixed upstream: `char_to_string` (Char to String). `src/core/` uses it.
+** A function could not read inside its own `ref` parameter: any match binder
+   moved the component. Borrowing match (`ref`/`own` binders) is
+   hyperpolymath/affinescript#919; `src/core/` reads `ref v: Jv` with it.
+** The String index runtime cached one string, so a loop indexing two strings
+   in turn (the glob matcher) was quadratic. hyperpolymath/affinescript#920.
+** A JS caller can pass a lone surrogate, and String index ops throw on it.
+   `ScalarText` and the total check `scalar_text` are
+   hyperpolymath/affinescript#921; the boundary checks every string with it.
+** The borrow checker finds a symbol by name, so a binder that reuses a moved
+   parameter's name is reported as a use of the moved value (a false
+   positive, never a missed error). `load_manifest` names its parameter
+   `checked_now` to avoid the clash with `JsonErr(msg, at)`.
 ** DOM and WebExtension bindings, and an in-place `array::push` (array `++`
    copies).
 * metadatastician/consent-aware-web

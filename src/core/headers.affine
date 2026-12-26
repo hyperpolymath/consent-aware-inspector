@@ -162,8 +162,8 @@ pub fn content_usage(value: String) -> ([(String, String)], [String]) {
       // RFC 9651 §4.2.2: a later member with the same key replaces the earlier.
       let mut kept = [];
       for p in prefs {
-        let (pk, _) = p;
-        if pk != key { kept = kept ++ [p]; }
+        let (pk, pv) = p;
+        if pk != key { kept = kept ++ [(pk, pv)]; }
       }
       prefs = kept ++ [(key, v)];
     }

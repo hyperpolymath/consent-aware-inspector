@@ -11,7 +11,7 @@ import * as H from "../../build/core/headers.bun.js";
 const None = { tag: "None" };
 const Some = (value) => ({ tag: "Some", value });
 const man = (policies) => {
-  const r = M.load_manifest(JSON.stringify({ aibdp_version: "0.2", contact: "mailto:a@b.c", policies }), "");
+  const r = M.load_manifest(JSON.stringify({ aibdp_version: "0.2", contact: "mailto:a@b.c", policies }), None);
   return r.values[0];
 };
 const codes = (fs) => fs.map((f) => [M.severity_name(f.severity), f.code]);

@@ -35,6 +35,29 @@ test("check_430 rejects malformed header input without throwing", () => {
   expect(JSON.parse(I.check_430(430, "[]", "", "", "/", "")).result).toBe("checked");
 });
 
+test("a lone surrogate in any argument is bad-input naming it, never a throw", () => {
+  // A JS caller can pass text that is not Unicode scalar text; the boundary
+  // checks every string argument (scalar_text) before the core sees it.
+  const lone = ["a\ud800b", "\udc00", "x\ud83d", "\ude00\ud83d"];
+  const cases = [
+    ["text", (s) => I.inspect_manifest(s, "")],
+    ["now", (s) => I.inspect_manifest(dogfood, s)],
+    ["text", (s) => I.decide_usage(s, "training", "/")],
+    ["category", (s) => I.decide_usage(dogfood, s, "/")],
+    ["path", (s) => I.decide_usage(dogfood, "training", s)],
+    ["headers", (s) => I.check_430(430, s, "", "", "/", "")],
+    ["body", (s) => I.check_430(430, "[]", s, "", "/", "")],
+    ["category", (s) => I.check_430(430, "[]", "", s, "/", "")],
+    ["path", (s) => I.check_430(430, "[]", "", "", s, "")],
+    ["manifest_text", (s) => I.check_430(430, "[]", "", "", "/", s)],
+  ];
+  for (const [argument, call] of cases)
+    for (const s of lone)
+      expect(JSON.parse(call(s))).toMatchObject({ abi: "1", result: "bad-input", argument });
+  // A well-formed astral scalar is text, not bad input.
+  expect(JSON.parse(I.decide_usage(dogfood, "training", "/\u{1F600}")).result).toBe("decided");
+});
+
 test("check_430 reports an unreadable manifest beside the response findings", () => {
   const r = JSON.parse(I.check_430(430, "[]", "", "training", "/", "{}"));
   expect(r.result).toBe("checked");
