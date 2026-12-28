@@ -53,12 +53,12 @@ around silently here.
 ** Fixed upstream: `char_to_string` (Char to String). `src/core/` uses it.
 ** A function could not read inside its own `ref` parameter: any match binder
    moved the component. Borrowing match (`ref`/`own` binders) is
-   hyperpolymath/affinescript#919; `src/core/` reads `ref v: Jv` with it.
+   hyperpolymath/affinescript#919 (merged); `src/core/` reads `ref v: Jv` with it.
 ** The String index runtime cached one string, so a loop indexing two strings
-   in turn (the glob matcher) was quadratic. hyperpolymath/affinescript#920.
+   in turn (the glob matcher) was quadratic. Fixed by hyperpolymath/affinescript#920 (merged).
 ** A JS caller can pass a lone surrogate, and String index ops throw on it.
    `ScalarText` and the total check `scalar_text` are
-   hyperpolymath/affinescript#921; the boundary checks every string with it.
+   hyperpolymath/affinescript#921 (merged); the boundary checks every string with it. The pin is ef4accf, which carries all three.
 ** The borrow checker finds a symbol by name, so a binder that reuses a moved
    parameter's name is reported as a use of the moved value (a false
    positive, never a missed error). `load_manifest` names its parameter
