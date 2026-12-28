@@ -29,6 +29,26 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
   from each workflow, not from a list; unmarked workflows keep clauses 1-6 unchanged. Controls in
   `tests/workflows/check_lock_sync_test.sh`, including the fe22bbc and cfadcf9 startup-failure classes.
 
+==== Fixed
+
+* **The CI gate is re-pinned to a suite commit that carries this repository's profile.**
+  `CI/gate` and `gate-pr / CI gate` failed closed on `main` ("ci-gate could not produce a
+  verdict (profile or API error)") and `ci-gate deed clause equals suite profile` failed on a
+  404, because hyperpolymath/proven-cicd-and-workflows had no
+  `profiles/ci-gate/hyperpolymath/consent-aware-inspector.json`. The suite now has it
+  (proven-cicd-and-workflows#298, emitted from this deed's `(ci-gate …)` clause by
+  `scripts/ci-gate-drift.sh emit`). The old pin `a0760ce` also predated the suite's
+  `scripts/ci-gate-caller.sh`, so the Squabble test case "the suite's check at the pin finds no
+  drift in the shipped caller" exited 127 and failed `estate-rules`, the Proven suite and the
+  Squabble gate. `ci-gate.yml` is re-rendered with the suite's `ci-gate-caller.sh render` at the
+  new pin. That render carries the suite's current rules: the context is now `CI / gate`, with
+  spaces, because the reusable refuses every other name from that commit on (no ruleset here
+  required `CI/gate`); the triggers are the template's; and the retired
+  `ci-gate-tamper-guard-caller.yml` (a `pull_request_target` caller that only startup-failed)
+  and its `actions.lock` entry are removed, since the guard is now part of the `CI / gate`
+  verdict. `.machine_readable/required-contexts-allow.txt`, the test's `SUITE_PIN` and
+  `.github/workflows/README.adoc` follow.
+
 ==== Removed
 
 * **pre-commit.ci retired; its checks run in CI.** Owner ruling 2026-11-24: the
