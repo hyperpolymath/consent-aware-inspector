@@ -66,8 +66,10 @@ fn best_exception(exs: [Exception], path: String) -> Option<Exception> {
 }
 
 /// What the manifest declares for `category` on `raw_path`.
-pub fn decide(m: Manifest, category: String, raw_path: String) -> Decision {
-  let path = normalise_path(raw_path);
+/// Both strings are checked scalar text (see inspector.affine).
+pub fn decide(m: Manifest, checked_category: ScalarText, checked_path: ScalarText) -> Decision {
+  let category = scalar_text_to_string(checked_category);
+  let path = normalise_path(scalar_text_to_string(checked_path));
   match find_policy(m, category) {
     None => Undeclared,
     Some(p) => {
@@ -92,7 +94,7 @@ pub fn decide(m: Manifest, category: String, raw_path: String) -> Decision {
 
 /// The AIPREF reading of a decision (draft §2.2): "y", "n", or "" when the
 /// manifest states no preference for this category and path.
-pub fn preference(d: Decision, conditions_met: Bool) -> String {
+pub fn preference(ref d: Decision, conditions_met: Bool) -> String {
   match d {
     Decided(s, _, _, _) => aipref_value(s, conditions_met),
     _ => ""

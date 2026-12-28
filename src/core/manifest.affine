@@ -60,8 +60,11 @@ pub type Loaded =
     Loaded(Manifest, [Finding])
   | Rejected([Finding])
 
-pub fn finding(sev: Severity, code: String, pointer: String, message: String) -> Finding {
-  #{ severity: sev, code: code, pointer: pointer, message: message }
+/// A finding. The strings are borrowed (`ref`) and copied into the record, so a
+/// caller can pass the same pointer or code to many findings (String is not
+/// Copy: affinescript #880).
+pub fn finding(sev: Severity, ref code: String, ref pointer: String, ref message: String) -> Finding {
+  #{ severity: sev, code: code ++ "", pointer: pointer ++ "", message: message ++ "" }
 }
 
 pub fn severity_name(s: Severity) -> String {
@@ -77,7 +80,7 @@ fn code_at(s: String, i: Int) -> Int {
 }
 
 /// RFC 6901 escaping of one reference token.
-pub fn pointer_token(k: String) -> String {
+pub fn pointer_token(ref k: String) -> String {
   let mut out = "";
   let mut i = 0;
   let mut run = 0;
@@ -92,7 +95,7 @@ pub fn pointer_token(k: String) -> String {
   out ++ string_sub(k, run, i - run)
 }
 
-fn child(ptr: String, k: String) -> String {
+fn child(ref ptr: String, ref k: String) -> String {
   ptr ++ "/" ++ pointer_token(k)
 }
 
@@ -296,15 +299,18 @@ fn read_scope(v: Jv, ptr: String) -> (Scope, [Finding]) {
   }
 }
 
-fn read_policy(key: String, v: Jv, ptr: String) -> (Option<Policy>, [Finding]) {
+fn read_policy(key: String, ref v: Jv, ptr: String) -> (Option<Policy>, [Finding]) {
   match v {
     JObj(fields) => {
       let mut fs = [];
       for f in fields {
-        let (k, _) = f;
-        if !is_policy_member(k) {
-          fs = fs ++ [finding(SevError, "schema.policy.additional", child(ptr, k),
-                 "\"" ++ k ++ "\" is not a policy member (the schema forbids additional members here)")];
+        match f {
+          (k, _) => {
+            if !is_policy_member(k) {
+              fs = fs ++ [finding(SevError, "schema.policy.additional", child(ptr, k),
+                     "\"" ++ k ++ "\" is not a policy member (the schema forbids additional members here)")];
+            }
+          }
         }
       }
       let (st, sfs) = status_at(member(v, "status"), ptr);
@@ -372,12 +378,13 @@ fn read_policy(key: String, v: Jv, ptr: String) -> (Option<Policy>, [Finding]) {
                 fs = fs ++ efs;
                 match e {
                   Some(ex) => {
-                    exceptions = exceptions ++ [ex];
                     if outside_scope(scope, ex.path) {
                       fs = fs ++ [finding(SevWarning, "draft.scope.exception-outside",
                              child(child(child(ptr, "exceptions"), int_to_string(i)), "path"),
                              "this exception names a path outside its policy's scope, so it never applies (ADR 0005)")];
                     }
+                    // Stored last: the array takes [ex] (a record of Strings is not Copy).
+                    exceptions = exceptions ++ [ex];
                   },
                   None => {}
                 }
@@ -501,7 +508,7 @@ pub fn read_manifest(root: Jv, now: String) -> Loaded {
       let (expires, efs) = optional_string(root, "expires", "schema.expires.type");
       fs = fs ++ efs;
       match expires {
-        Some(e) => {
+        Some(ref e) => {
           if !is_date_time(e) {
             fs = fs ++ [finding(SevError, "schema.expires.format", "/expires",
                    "expires must be an RFC 3339 date-time, such as \"2027-02-08T23:59:59Z\"")];
@@ -558,9 +565,11 @@ pub fn read_manifest(root: Jv, now: String) -> Loaded {
         None => {}
       }
       fs = fs ++ check_sections(root);
+      // Decided before the record takes [policies] (an array is not Copy).
+      let rejected = has_errors(fs) && len(policies) == 0;
       let m = #{ version: version, contact: contact, policies: policies,
                  expires: expires, canonical_uri: canonical, mechanism: mechanism };
-      if has_errors(fs) && len(policies) == 0 { Rejected(fs) } else { Loaded(m, fs) }
+      if rejected { Rejected(fs) } else { Loaded(m, fs) }
     },
     _ => Rejected([finding(SevError, "schema.root.type", "", "a manifest must be a JSON object, found " ++ type_name(root))])
   }
@@ -571,8 +580,13 @@ fn is_utc_seconds(s: String) -> Bool {
   len(s) == 20 && code_at(s, 19) == 90 && is_date_time(s)
 }
 
-/// Parse and read a manifest from its text.
-pub fn load_manifest(text: String, now: String) -> Loaded {
+/// Parse and read a manifest from its text. Both arguments are checked
+/// scalar text: the boundary (inspector.affine) checks every host string, so
+/// no index op here can meet a lone surrogate. `checked_now` is the current time as
+/// an RFC 3339 UTC time, or None when it is not known.
+pub fn load_manifest(checked: ScalarText, checked_now: Option<ScalarText>) -> Loaded {
+  let text = scalar_text_to_string(checked);
+  let now = match checked_now { Some(t) => scalar_text_to_string(t), None => "" };
   match parse_json(text) {
     JsonErr(msg, at) => Rejected([finding(SevError, "json.syntax", "",
                          "not valid JSON: " ++ msg ++ " at offset " ++ int_to_string(at))]),

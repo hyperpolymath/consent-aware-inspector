@@ -7,7 +7,8 @@ import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import * as M from "../../build/core/manifest.bun.js";
 
-const NOW = "2026-12-01T00:00:00Z";
+// load_manifest takes the time as an Option.
+const NOW = { tag: "Some", value: "2026-12-01T00:00:00Z" };
 const fixture = (f) => readFileSync(new URL("./fixtures/" + f, import.meta.url), "utf8");
 
 const run = (text) => {

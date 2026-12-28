@@ -37,12 +37,10 @@ fn code_at(s: String, i: Int) -> Int {
   string_char_code_at(s, i)
 }
 
-// One code point as a String. The Bun backend has no Char-to-String builtin,
-// and string_from_char_code keeps only the low 8 bits, so this goes through
-// int_to_char (String.fromCodePoint on Bun) and show, which is the identity
-// on a JS string. Upstream gap, recorded in docs/status/ROADMAP.adoc.
+// One code point as a String (string_from_char_code keeps only the low 8
+// bits). int_to_char refuses a surrogate; read_string never passes one.
 fn string_from_code(n: Int) -> String {
-  show(int_to_char(n))
+  char_to_string(int_to_char(n))
 }
 
 fn is_ws(c: Int) -> Bool {
@@ -211,6 +209,9 @@ fn read_array(s: String, start: Int, depth: Int) -> Parsed {
   let mut i = skip_ws(s, start + 1);
   if code_at(s, i) == 93 { return POk(JArr(items), i + 1); }
   let mut result = PErr("", -1);
+  // The closing bracket's end, or -1. The value is built after the loop, so
+  // [items] is moved once (String and arrays are not Copy: affinescript #880).
+  let mut end = -1;
   let mut going = true;
   while going {
     match read_value(s, i, depth) {
@@ -220,12 +221,12 @@ fn read_array(s: String, start: Int, depth: Int) -> Parsed {
         let j = skip_ws(s, next);
         let c = code_at(s, j);
         if c == 44 { i = j + 1; }
-        else if c == 93 { result = POk(JArr(items), j + 1); going = false; }
+        else if c == 93 { end = j + 1; going = false; }
         else { result = PErr("expected , or ]", j); going = false; }
       }
     }
   }
-  result
+  if end >= 0 { POk(JArr(items), end) } else { result }
 }
 
 fn read_object(s: String, start: Int, depth: Int) -> Parsed {
@@ -234,6 +235,9 @@ fn read_object(s: String, start: Int, depth: Int) -> Parsed {
   let mut i = skip_ws(s, start + 1);
   if code_at(s, i) == 125 { return POk(JObj(fields), i + 1); }
   let mut result = PErr("", -1);
+  // The closing bracket's end, or -1. The value is built after the loop, so
+  // [fields] is moved once (String and arrays are not Copy: affinescript #880).
+  let mut end = -1;
   let mut going = true;
   while going {
     if code_at(s, i) != 34 {
@@ -259,7 +263,7 @@ fn read_object(s: String, start: Int, depth: Int) -> Parsed {
                 let j = skip_ws(s, next);
                 let c = code_at(s, j);
                 if c == 44 { i = skip_ws(s, j + 1); }
-                else if c == 125 { result = POk(JObj(fields), j + 1); going = false; }
+                else if c == 125 { end = j + 1; going = false; }
                 else { result = PErr("expected , or }", j); going = false; }
               }
             }
@@ -268,7 +272,7 @@ fn read_object(s: String, start: Int, depth: Int) -> Parsed {
       }
     }
   }
-  result
+  if end >= 0 { POk(JObj(fields), end) } else { result }
 }
 
 /// Parse a complete JSON text. Trailing non-whitespace is an error.

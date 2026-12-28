@@ -8,8 +8,11 @@ import { readFileSync } from "node:fs";
 import * as M from "../../build/core/manifest.bun.js";
 import * as D from "../../build/core/decide.bun.js";
 
+// load_manifest takes the time as an Option (None: not known).
+const None = { tag: "None" };
+
 const load = (doc) => {
-  const r = M.load_manifest(typeof doc === "string" ? doc : JSON.stringify(doc), "");
+  const r = M.load_manifest(typeof doc === "string" ? doc : JSON.stringify(doc), None);
   if (r.tag !== "Loaded") throw new Error("fixture did not load");
   return r.values[0];
 };

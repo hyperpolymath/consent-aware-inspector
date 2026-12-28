@@ -31,7 +31,7 @@ const tally = { agree: 0, ajvOnly: 0, oursOnly: 0 }; const ex = { ajvOnly: [], o
 for (let i = 0; i < 20000; i++) {
   const d = mutate(pick(seedDocs));
   const ajvOk = validate(d);
-  const res = M.load_manifest(JSON.stringify(d), "");
+  const res = M.load_manifest(JSON.stringify(d), { tag: "None" });
   const fs = res.tag === "Loaded" ? res.values[1] : res.value;
   const schemaErr = fs.filter(f => M.severity_name(f.severity) === "error" && f.code.startsWith("schema."));
   const oursOk = schemaErr.length === 0;

@@ -102,7 +102,7 @@ fn upper_hex(n: Int) -> String {
 }
 
 fn char_of(c: Int) -> String {
-  show(int_to_char(c))
+  char_to_string(int_to_char(c))
 }
 
 // RFC 3986 §6.2.2.1 and §6.2.2.2: upper-case percent-encoding hex digits and
