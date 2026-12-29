@@ -108,21 +108,22 @@ canonical tools, run from a standards checkout (`STANDARDS_DIR`), and skip
 with a notice when none is present. k9iser is retired estate-wide: contracts
 are authored to `1-formats/k9/spec/K9-CONTRACT-SPEC.adoc`, never generated.
 
-== `ci-gate.yml` publishes the `CI/gate` status (interim)
+== `ci-gate.yml` publishes the `CI / gate` status (interim)
 
 `ci-gate.yml` is a thin caller of the reusable of the same name in
-hyperpolymath/proven-cicd-and-workflows. It emits the commit status `CI/gate`,
-which the Branch-Floor ruleset requires. It is a commit status, not a check run,
+hyperpolymath/proven-cicd-and-workflows. It emits the commit status `CI / gate`,
+which a ruleset has to require by that exact name (see
+`.github/rulesets/README.adoc`); the suite refuses any other spelling (proven-cicd-and-workflows#278). It is a commit status, not a check run,
 because a reusable's check-run name is `<caller job> / <job>` and can never equal
-`CI/gate`.
+`CI / gate`.
 
 * It starts on `pull_request` (job `gate-pr`, same-repository branches only: a
   fork's or Dependabot's token cannot write statuses) so the pull request that
-  adds or changes the gate gets `CI/gate` itself and waits, within a bounded
+  adds or changes the gate gets `CI / gate` itself and waits, within a bounded
   budget, for the checks the profile names. `gate-pr` runs from the pull
-  request's own branch, so the tamper guard below is what makes an edit to the
+  request's own branch, so the tamper guard (folded into `CI / gate`, below) is what makes an edit to the
   gate visible.
-* It also runs on `workflow_run` (`completed` and `in_progress`: a rerun flips the
+* It also runs on `workflow_run` (`completed`, and `in_progress` for a re-run only: a re-run flips the
   status to pending, so a stale success never survives), on a 15-minute
   `schedule` sweep and on `workflow_dispatch`. GitHub runs those from the copy on
   the default branch: a pull request cannot alter that job, its pin or its list.
@@ -131,31 +132,31 @@ because a reusable's check-run name is `<caller job> / <job>` and can never equa
 * The required-check list is not in this repository. It lives in
   `proven-cicd-and-workflows/profiles/ci-gate/<owner>/<repo>.json` at the pinned
   SHA.
-* It is onboarded in `actions.lock` (workflow key plus a leaf record for the suite
-  reusable, `ref: main`), because the lock-sync gate requires it. An A3 `estate-gate` replaces it by changing the pin and the
+* It is de-onboarded from `actions.lock`, like the suite's template: the key is the empty list `[]` with no leaf record for the suite
+  reusable (an onboarded cross-repo reusable startup-fails under `sha_pinning_required`). An A3 `estate-gate` replaces it by changing the pin and the
   context.
+* `ci-gate.yml` is byte-identical to the suite template rendered at the pinned SHA (`scripts/ci-gate-caller.sh check` in the suite reports no `caller-differs`); change it only by re-rendering at a new pin (`scripts/ci-gate-caller.sh render` in the suite).
 
-=== `ci-gate-tamper-guard-caller.yml`: the gate tamper guard
+=== The gate tamper guard is folded into `CI / gate`
 
-`ci-gate-tamper-guard-caller.yml` is a thin caller of the suite's reusable
-`ci-gate-tamper-guard.yml`, pinned to the same commit as the gate. It runs on
-`pull_request_target`, so GitHub uses the default-branch copy and a pull request
-cannot edit the guard that judges it; it never checks out or runs pull request
-code. A pull request that touches a gate file (`.github/workflows/ci-gate*.yml`,
-and `scripts/check-required-contexts.sh`, among the suite's gate files) fails
-`guard / check` until the owner applies the label `gate-change-approved`
-after the newest commit, and only a repository admin's label counts.
+There is no separate guard caller. The suite folded the tamper guard into the gate
+(proven-cicd-and-workflows#163): `ci-gate.yml` now judges a pull request that touches
+a gate file and publishes the result inside the one `CI / gate` status, from the
+reusable's own default-branch evaluators. The former separate context
+`CI / gate-tamper-guard` and the `pull_request_target` caller are gone, so a ruleset
+requires `CI / gate` only. A pull request that touches a gate file
+(`.github/workflows/ci-gate*.yml`, `scripts/check-required-contexts.sh`, among the
+suite's gate files) makes `CI / gate` fail until the owner applies the label
+`gate-change-approved` after the newest commit; only a repository admin's label
+counts.
 
 * Only the owner applies `gate-change-approved`. An agent must never apply it.
   It is tamper-evident, not tamper-proof; the suite's `docs/CI-GATE.adoc`,
   "Tamper guard", states the limit.
-* The guard has a fixed set of protected paths in the suite's script; the caller
-  takes no `paths` input. In this repository
-  `.machine_readable/required-contexts-allow.txt` (the `CI/gate => status:` mapping)
-  is not in that set, so a change to it is not flagged by the guard.
-* It is onboarded in `actions.lock` like `ci-gate.yml` (its own workflow key, the
-  same leaf record for the suite). It is not yet a required context; listing
-  `guard / check` in the suite's profile is a later round, once the guard is on the default branch.
+* The guard has a fixed set of protected paths in the suite's script. In this
+  repository `.machine_readable/required-contexts-allow.txt` (the `CI / gate => status:`
+  mapping) is not in that set, so a change to it is not flagged by the guard.
+
 
 == Mint emission and drift (stage 1)
 
@@ -176,8 +177,8 @@ are that repository's `1-formats/deed/tools/deed_lint.js`.
 
 Owner decision: the gate is the template's 14 checks, plus `core (pinned compiler,
 Bun tests)` (`core.yml`) and the four proof jobs of `proofs.yml` (Idris2, Lean4,
-Agda and Coq): 19. The workflow `name:` of every workflow that carries a check
-(`Core` and `Proofs` among them) is listed under `workflow_run` in `ci-gate.yml`.
+Agda and Coq): 19. `ci-gate.yml` starts on the completion of every workflow
+(`workflow_run` on `"**"`), so a new workflow that carries a check needs no edit there.
 
 The profile is generated from the clause, never written by hand:
 `CI_GATE_REPOSITORY=hyperpolymath/consent-aware-inspector bash scripts/ci-gate-drift.sh emit --out build/ci-gate-profile/hyperpolymath/consent-aware-inspector.json`
@@ -190,14 +191,15 @@ git clone https://github.com/hyperpolymath/proven-cicd-and-workflows
 cd proven-cicd-and-workflows && git switch -c ci-gate/hyperpolymath-consent-aware-inspector
 mkdir -p profiles/ci-gate/hyperpolymath && cp <this repo>/build/ci-gate-profile/hyperpolymath/consent-aware-inspector.json profiles/ci-gate/hyperpolymath/consent-aware-inspector.json
 bash scripts/validate-ci-gate-profile.sh profiles/ci-gate/hyperpolymath/consent-aware-inspector.json hyperpolymath/consent-aware-inspector
-# commit, push, open a pull request; after it merges, bump the pin in
-# .github/workflows/ci-gate.yml (both jobs) to the merge commit
+# commit, push, open a pull request; after it merges, re-render the caller at
+# the merge commit with the suite's scripts/ci-gate-caller.sh render
 ----
 
-Until that profile is merged and the pin is bumped, `CI/gate` fails closed (the
-suite's gate has no profile for this repository) and so does the drift check.
-Both the `ci-gate.yml` change and the pin bump edit a gate file, so the tamper
-guard (`ci-gate-tamper-guard-caller.yml`) needs the owner's approval.
+The profile is in the suite. Until a pin names a suite commit that carries it,
+`CI / gate` fails closed (the suite's gate has no profile for this repository)
+and so does the drift check. Re-rendering the caller edits a gate file, so
+`CI / gate` stays red on that pull request until the owner applies
+`gate-change-approved`.
 
 === The drift check
 

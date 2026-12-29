@@ -29,6 +29,21 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
   from each workflow, not from a list; unmarked workflows keep clauses 1-6 unchanged. Controls in
   `tests/workflows/check_lock_sync_test.sh`, including the fe22bbc and cfadcf9 startup-failure classes.
 
+==== Changed
+
+* **`CI / gate` replaces `CI/gate`; the caller is the suite's template, re-rendered.**
+  `.github/workflows/ci-gate.yml` now pins proven-cicd-and-workflows
+  `c79917edf82b3c8032ee579d19f7dd810f7947c2` (suite `main` on 2026-12-29), which carries
+  `profiles/ci-gate/hyperpolymath/consent-aware-inspector.json` (byte-identical to the profile the
+  deed emits). The suite has accepted only the context `CI / gate` since
+  proven-cicd-and-workflows#278, so the caller was re-rendered with the suite's
+  `scripts/ci-gate-caller.sh render` rather than edited: it now starts on every workflow's
+  completion and on `merge_group`, and its jobs grant their own permissions. The render also
+  removed the retired `ci-gate-tamper-guard-caller.yml` and its `actions.lock` entry: the suite
+  folded the guard into `CI / gate` (proven-cicd-and-workflows#163). The `required-contexts-allow.txt`
+  mapping, `scripts/ci-gate-drift.sh`, `tests/workflows/ci_gate_drift_test.sh` and
+  `.github/workflows/README.adoc` follow the template's copies. No ruleset here required `CI/gate`.
+
 ==== Removed
 
 * **pre-commit.ci retired; its checks run in CI.** Owner ruling 2026-11-24: the
