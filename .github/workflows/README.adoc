@@ -193,7 +193,7 @@ bash scripts/validate-ci-gate-profile.sh profiles/ci-gate/hyperpolymath/consent-
 
 A repository with no profile at the pinned suite commit fails `CI / gate` closed
 (the suite's gate has no profile for it), and the drift check fails with it. This
-repository's profile was added by hyperpolymath/proven-cicd-and-workflows#298. A
+repository's profile was added by hyperpolymath/proven-cicd-and-workflows#291. A
 pin bump edits a gate file, so the guard in the `CI / gate` verdict needs the
 owner's `gate-change-approved` label on that pull request.
 

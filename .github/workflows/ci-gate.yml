@@ -27,7 +27,7 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
-    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/ci-gate.yml@8e7706371b2030efc1a164e227e6a7284d66ac88 # cicd-suite ci-gate
+    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/ci-gate.yml@78f24a494d028534e45a1c7bc3eb065fc3440d87 # cicd-suite ci-gate
     with:
       context: "CI / gate"
 
@@ -39,6 +39,6 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
-    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/ci-gate.yml@8e7706371b2030efc1a164e227e6a7284d66ac88 # cicd-suite ci-gate
+    uses: hyperpolymath/proven-cicd-and-workflows/.github/workflows/ci-gate.yml@78f24a494d028534e45a1c7bc3eb065fc3440d87 # cicd-suite ci-gate
     with:
       context: "CI / gate"

@@ -36,7 +36,7 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
   verdict (profile or API error)") and `ci-gate deed clause equals suite profile` failed on a
   404, because hyperpolymath/proven-cicd-and-workflows had no
   `profiles/ci-gate/hyperpolymath/consent-aware-inspector.json`. The suite now has it
-  (proven-cicd-and-workflows#298, emitted from this deed's `(ci-gate …)` clause by
+  (proven-cicd-and-workflows#291, emitted from this deed's `(ci-gate …)` clause by
   `scripts/ci-gate-drift.sh emit`). The old pin `a0760ce` also predated the suite's
   `scripts/ci-gate-caller.sh`, so the Squabble test case "the suite's check at the pin finds no
   drift in the shipped caller" exited 127 and failed `estate-rules`, the Proven suite and the
