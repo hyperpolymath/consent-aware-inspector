@@ -48,6 +48,10 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
   and its `actions.lock` entry are removed, since the guard is now part of the `CI / gate`
   verdict. `.machine_readable/required-contexts-allow.txt`, the test's `SUITE_PIN` and
   `.github/workflows/README.adoc` follow.
+* **`scripts/ci-gate-drift.sh` names the context `CI / gate`.** The submission steps it prints
+  still said `CI/gate FAILS CLOSED` after the re-pin above; they now name the context the gate
+  publishes. `scripts/ci-gate-drift.sh` and `tests/workflows/ci_gate_drift_test.sh` are the
+  rsr-template-repo copies, which also write `A && B || C` as `if … then … else … fi`.
 
 ==== Removed
 
