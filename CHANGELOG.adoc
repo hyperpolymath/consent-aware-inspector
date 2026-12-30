@@ -29,20 +29,29 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
   from each workflow, not from a list; unmarked workflows keep clauses 1-6 unchanged. Controls in
   `tests/workflows/check_lock_sync_test.sh`, including the fe22bbc and cfadcf9 startup-failure classes.
 
-==== Changed
+==== Fixed
 
-* **`CI / gate` replaces `CI/gate`; the caller is the suite's template, re-rendered.**
-  `.github/workflows/ci-gate.yml` now pins proven-cicd-and-workflows
-  `c79917edf82b3c8032ee579d19f7dd810f7947c2` (suite `main` on 2026-12-29), which carries
-  `profiles/ci-gate/hyperpolymath/consent-aware-inspector.json` (byte-identical to the profile the
-  deed emits). The suite has accepted only the context `CI / gate` since
-  proven-cicd-and-workflows#278, so the caller was re-rendered with the suite's
-  `scripts/ci-gate-caller.sh render` rather than edited: it now starts on every workflow's
-  completion and on `merge_group`, and its jobs grant their own permissions. The render also
-  removed the retired `ci-gate-tamper-guard-caller.yml` and its `actions.lock` entry: the suite
-  folded the guard into `CI / gate` (proven-cicd-and-workflows#163). The `required-contexts-allow.txt`
-  mapping, `scripts/ci-gate-drift.sh`, `tests/workflows/ci_gate_drift_test.sh` and
-  `.github/workflows/README.adoc` follow the template's copies. No ruleset here required `CI/gate`.
+* **The CI gate is re-pinned to a suite commit that carries this repository's profile.**
+  `CI/gate` and `gate-pr / CI gate` failed closed on `main` ("ci-gate could not produce a
+  verdict (profile or API error)") and `ci-gate deed clause equals suite profile` failed on a
+  404, because hyperpolymath/proven-cicd-and-workflows had no
+  `profiles/ci-gate/hyperpolymath/consent-aware-inspector.json`. The suite now has it
+  (proven-cicd-and-workflows#291, emitted from this deed's `(ci-gate …)` clause by
+  `scripts/ci-gate-drift.sh emit`). The old pin `a0760ce` also predated the suite's
+  `scripts/ci-gate-caller.sh`, so the Squabble test case "the suite's check at the pin finds no
+  drift in the shipped caller" exited 127 and failed `estate-rules`, the Proven suite and the
+  Squabble gate. `ci-gate.yml` is re-rendered with the suite's `ci-gate-caller.sh render` at the
+  new pin. That render carries the suite's current rules: the context is now `CI / gate`, with
+  spaces, because the reusable refuses every other name from that commit on (no ruleset here
+  required `CI/gate`); the triggers are the template's; and the retired
+  `ci-gate-tamper-guard-caller.yml` (a `pull_request_target` caller that only startup-failed)
+  and its `actions.lock` entry are removed, since the guard is now part of the `CI / gate`
+  verdict. `.machine_readable/required-contexts-allow.txt`, the test's `SUITE_PIN` and
+  `.github/workflows/README.adoc` follow.
+* **`scripts/ci-gate-drift.sh` names the context `CI / gate`.** The submission steps it prints
+  still said `CI/gate FAILS CLOSED` after the re-pin above; they now name the context the gate
+  publishes. `scripts/ci-gate-drift.sh` and `tests/workflows/ci_gate_drift_test.sh` are the
+  rsr-template-repo copies, which also write `A && B || C` as `if … then … else … fi`.
 
 ==== Removed
 
